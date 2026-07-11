@@ -47,7 +47,7 @@ export async function middleware(request: NextRequest) {
   let cspHeader: string;
   
   // Longgarkan CSP untuk halaman login (inline scripts needed)
-  if (pathname === "/login" || pathname.startsWith("/admin/login")) {
+  if (pathname.startsWith("/login") || pathname.startsWith("/admin/login")) {
     cspHeader = `
       default-src 'self';
       script-src 'self' 'unsafe-inline' 'unsafe-eval';

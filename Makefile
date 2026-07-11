@@ -33,7 +33,7 @@ frontend-test:
 	@cd frontend && npm test
 
 frontend-build:
-        @cd frontend && npm run build
+	@cd frontend && npm run build
 
 external-sync:
-        @cd backend && make external-sync
+	@cd backend && make external-sync

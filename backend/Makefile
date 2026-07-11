@@ -19,7 +19,7 @@ build:
 	@go build -o tmp/main ./cmd/api
 
 dev:
-        @./dev.sh
+	@./dev.sh
 
 external-sync:
-        @go run ./cmd/external-sync
+	@go run ./cmd/external-sync
