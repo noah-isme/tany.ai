@@ -49,9 +49,16 @@ Perintah ini menggunakan konfigurasi yang sama dengan aplikasi utama, termasuk e
 ## Penjadwalan otomatis
 Workflow GitHub Actions `external-sync.yml` menjalankan `make external-sync` terjadwal. Set `POSTGRES_URL` dan `JWT_SECRET` sebagai secret repository (`PROD_POSTGRES_URL`, `PROD_JWT_SECRET` misalnya) lalu mapping ke environment workflow. Workflow akan gagal bila sinkronisasi error sehingga dapat dipantau lewat notifikasi GitHub.
 
-Hasil sinkronisasi dijaga idempoten berkat validasi hash konten dan pemanfaatan ETag/Last-Modified. Workflow rilis v1.1.0 memverifikasi satu siklus sukses tanpa duplikasi.
+Hasil sinkronisasi dijaga idempoten berkat validasi hash konten dan pemanfaatan ETag/Last-Modified.
+
+### Resolusi Konflik & Pembaruan Konten
+Ketika pipeline mendeteksi konten dengan URL yang sudah ada di database (`idx_external_items_source_url` unik berdasarkan `source_id` dan `LOWER(url)`):
+1. Jika konten mengalami perubahan (nilai `hash` baru), database mendeteksi konflik pada URL tersebut dan melakukan `UPDATE` (upsert).
+2. Data yang diperbarui mencakup `title`, `hash` (nilai hash baru), `summary`, `content`, `metadata`, `published_at`, `visible`, dan `updated_at`.
+3. Skema ini mencegah terjadinya kegagalan duplikasi (`SQLSTATE 23505`) dan memastikan data disinkronkan secara mulus.
 
 ## Troubleshooting
+- **Kegagalan Unique Constraint (SQLSTATE 23505):** Jika sinkronisasi memunculkan error duplikasi kunci pada `idx_external_items_source_url`, pastikan repositori menggunakan target `ON CONFLICT (source_id, LOWER(url))` alih-alih `(source_id, hash)`. Karena URL merupakan bagian dari parameter hash, perubahan konten akan mengubah hash tapi tidak mengubah URL, sehingga target konflik harus berada pada tingkat URL.
 - **Sinkronisasi melewatkan konten baru:** pastikan server remote mengirim ETag/Last-Modified. Gunakan `make external-sync` dengan `LOG_LEVEL=debug` (opsional) untuk melihat log terperinci.
 - **Permintaan diblokir:** cek `EXTERNAL_DOMAIN_ALLOWLIST` serta `robots.txt`. Ingestion tidak akan mengakses domain yang tidak ada di allowlist atau dilarang oleh robots.
 - **HTML berformat kompleks:** Sanitizer berbasis [bluemonday](https://github.com/microcosm-cc/bluemonday) menghapus script/iframe. Jika informasi penting hilang, pertimbangkan untuk memperkaya metadata melalui `metadata` JSON.
