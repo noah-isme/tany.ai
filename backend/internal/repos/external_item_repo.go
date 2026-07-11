@@ -58,9 +58,9 @@ func (r *externalItemRepository) Upsert(ctx context.Context, items []models.Exte
 
 	const query = `INSERT INTO external_items (source_id, kind, title, url, summary, content, metadata, published_at, hash, visible)
 VALUES (:source_id, :kind, :title, :url, :summary, :content, :metadata, :published_at, :hash, :visible)
-ON CONFLICT (source_id, hash) DO UPDATE SET
+ON CONFLICT (source_id, LOWER(url)) DO UPDATE SET
     title = EXCLUDED.title,
-    url = EXCLUDED.url,
+    hash = EXCLUDED.hash,
     summary = EXCLUDED.summary,
     content = EXCLUDED.content,
     metadata = EXCLUDED.metadata,
