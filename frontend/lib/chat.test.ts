@@ -44,7 +44,6 @@ describe("chat helpers", () => {
       chatId: "123",
       answer: "Halo kembali",
       model: "mock-model",
-      prompt: "prompt",
     };
 
     const isServerLike = typeof window === "undefined";

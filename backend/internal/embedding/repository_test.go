@@ -40,6 +40,37 @@ func TestRepositoryUpsert(t *testing.T) {
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestRepositoryReplaceAllStagesAndSwapsAtomically(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+
+	repo := NewRepository(sqlx.NewDb(db, "sqlmock"), 3)
+	id := uuid.New()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta("CREATE TEMP TABLE embedding_reindex_stage")).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO embedding_reindex_stage")).
+		WithArgs(id, "profile", nil, "Persona baru.", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(regexp.QuoteMeta("DELETE FROM embeddings")).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO embeddings")).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+
+	err = repo.ReplaceAll(context.Background(), []models.Embedding{{
+		ID:       id,
+		Kind:     "profile",
+		Content:  "Persona baru.",
+		Vector:   []float32{0.1, 0.2, 0.3},
+		Metadata: models.JSONB{"name": "Noah"},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestRepositorySimilarFiltersByScore(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)

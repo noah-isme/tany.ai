@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -22,7 +23,10 @@ type RecordChatInput struct {
 	Success   bool
 	UserAgent string
 	ChatID    uuid.UUID
-	Metadata  models.JSONB
+	// UserID is populated only from trusted authentication context. Anonymous
+	// chat sessions must not be counted as users.
+	UserID   *uuid.UUID
+	Metadata models.JSONB
 }
 
 // RecordEventInput supports recording arbitrary analytics events.
@@ -45,6 +49,7 @@ type SummaryRange struct {
 	AvgResponseTimeMS float64                     `json:"avgResponseTime"`
 	SuccessRate       float64                     `json:"successRate"`
 	UniqueUsers       int                         `json:"uniqueUsers"`
+	UniqueSessions    int                         `json:"uniqueSessions"`
 	Conversions       int                         `json:"conversions"`
 	ProviderBreakdown map[string]ProviderSnapshot `json:"providerBreakdown"`
 	Daily             []DailySnapshot             `json:"daily"`
@@ -95,11 +100,20 @@ func (s *Service) RecordChat(ctx context.Context, input RecordChatInput) error {
 	if input.ChatID == uuid.Nil {
 		input.ChatID = uuid.New()
 	}
-	metadata := models.JSONB{"chat_id": input.ChatID.String()}
+	metadata := models.JSONB{
+		"chat_id":    input.ChatID.String(),
+		"session_id": input.ChatID.String(),
+	}
 	if input.Metadata != nil {
 		for k, v := range input.Metadata {
 			metadata[k] = v
 		}
+	}
+	// Never accept a user identifier from arbitrary event metadata. Only the
+	// trusted value on RecordChatInput can contribute to unique users.
+	delete(metadata, "user_id")
+	if input.UserID != nil && *input.UserID != uuid.Nil {
+		metadata["user_id"] = input.UserID.String()
 	}
 
 	event := models.AnalyticsEvent{
@@ -193,10 +207,49 @@ func (s *Service) Summary(ctx context.Context, filter RangeFilter) (SummaryRange
 		AvgResponseTimeMS: summary.AvgResponseTimeMS,
 		SuccessRate:       summary.SuccessRate,
 		UniqueUsers:       summary.UniqueUsers,
+		UniqueSessions:    summary.UniqueSessions,
 		Conversions:       summary.Conversions,
 		ProviderBreakdown: breakdown,
 		Daily:             daySeries,
 	}, nil
+}
+
+// CleanupRetention deletes analytics data outside the configured retention
+// window. It is safe to call when analytics is disabled.
+func (s *Service) CleanupRetention(ctx context.Context) error {
+	if !s.enabled || s.repo == nil {
+		return nil
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -s.retentionDays)
+	return s.repo.DeleteBefore(ctx, cutoff)
+}
+
+// StartRetentionCleanup runs one cleanup immediately and then once per day.
+// The supplied context owns the goroutine lifetime.
+func (s *Service) StartRetentionCleanup(ctx context.Context, interval time.Duration) {
+	if !s.enabled || s.repo == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = 24 * time.Hour
+	}
+	go func() {
+		if err := s.CleanupRetention(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("[analytics] retention cleanup failed: %v", err)
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := s.CleanupRetention(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("[analytics] retention cleanup failed: %v", err)
+				}
+			}
+		}
+	}()
 }
 
 // Events returns paginated analytics events for observability.

@@ -6,7 +6,9 @@ modern yang mengikuti blueprint pada dokumen utama proyek.
 ## ✨ Fitur Utama
 - **Chat Assistant Terhubung Backend** – Komponen chat memanggil endpoint `POST /api/v1/chat`, menyertakan `chatId` lanjutan, dan menampilkan jawaban berbasis knowledge base aktual.
 - **Dynamic Knowledge Snapshot** – Halaman utama dan bubble asistif menarik data dari `GET /api/v1/knowledge-base` sehingga perubahan di Admin langsung terlihat.
-- **Admin Panel** – Shell admin lengkap untuk mengelola profil, skills, layanan, proyek, statistik placeholder, dan pengaturan tema/API key dengan invalidasi cache otomatis.
+- **Admin Panel** – Shell admin lengkap untuk mengelola profil, skills, layanan, proyek, analytics, personalisasi, dan integrasi eksternal dengan invalidasi cache otomatis.
+- **Session admin aman** – Login memakai same-origin BFF/server actions, refresh cookie HttpOnly, dan revoke saat logout; access token tidak disimpan di browser storage.
+- **Accessible motion** – Efek tilt, spotlight, magnetik, floating background, dan entrance animation menghormati `prefers-reduced-motion` serta dikurangi pada perangkat mobile/coarse pointer.
 
 ## 🛡️ Admin Panel
 
@@ -17,7 +19,9 @@ Panel admin dapat diakses melalui `/login` dan terlindungi oleh middleware JWT +
 - **Skills** – CRUD + drag & drop reorder.
 - **Layanan** – CRUD, rentang harga, toggle visibilitas, dan reorder.
 - **Proyek** – CRUD, tech stack dinamis, set featured, reorder, dan pratinjau gambar.
-- **Statistik** – Placeholder insight sesuai blueprint README.
+- **Integrasi eksternal** – Sinkronisasi konten dan toggle visibility; pekerjaan panjang dipantau melalui job status.
+- **Analytics** – Filter tanggal, provider, source, session, dan user teridentifikasi.
+- **Personalisasi** – Bobot embedding, reindex background, dan reset indeks.
 - **Settings** – Preferensi tema dan penyimpanan placeholder API keys (di-hash, tidak diekspose ke klien).
 
 ### ✅ Checklist Acceptance Criteria
@@ -25,12 +29,12 @@ Panel admin dapat diakses melalui `/login` dan terlindungi oleh middleware JWT +
 - [x] Shell admin responsif lengkap (sidebar, header, skip-link, toggle tema tersimpan).
 - [x] Dashboard menampilkan ringkasan profil, layanan, dan proyek.
 - [x] Profil terisi dari API, validasi email/URL, dan pratinjau avatar.
-- [x] Skills mendukung CRUD, drag & drop reorder, serta notifikasi status.
+- [x] Skills mendukung CRUD, drag & drop reorder, notifikasi status, dan rollback saat reorder gagal.
 - [x] Layanan mendukung CRUD, validasi rentang harga, toggle visibilitas, dan reorder.
 - [x] Proyek mendukung CRUD, tech stack dinamis, pratinjau gambar, dan set featured.
-- [x] Statistik & Settings menampilkan placeholder sesuai blueprint dengan toggle tema persisten.
+- [x] Analytics, personalisasi, integrasi eksternal, dan Settings tersedia dengan toggle tema persisten.
 
-> **Catatan:** Mock backend sederhana tersedia untuk kebutuhan Playwright test. Untuk integrasi penuh gunakan backend Golang (PR-2/PR-3) dan set `API_BASE_URL` ke alamat server tersebut.
+> **Catatan:** Mock backend sederhana tersedia untuk kebutuhan Playwright test. Untuk integrasi penuh gunakan backend Golang dan set `API_BASE_URL` ke alamat server tersebut.
 
 ## 🧱 Struktur Direktori
 ```
@@ -53,8 +57,13 @@ npm run build   # Build produksi Next.js
 
 1. Set `API_BASE_URL` dan `JWT_SECRET` pada `.env` (contoh `http://localhost:8080` serta secret acak minimal 32 karakter) sesuai backend yang berjalan.
 2. Jalankan `npm run dev` dan buka `http://localhost:3000/login`.
-3. Masuk menggunakan kredensial admin backend (`admin@example.com / Admin#12345`).
+3. Masuk menggunakan kredensial admin yang diberikan saat provisioning.
 4. Semua tab admin menggunakan server actions + token httpOnly sehingga data tidak terekspos di bundle klien.
+
+Jika memakai CDN avatar custom, set `AVATAR_ALLOWED_HOSTS` atau
+`NEXT_PUBLIC_AVATAR_ALLOWED_HOSTS` saat build Next.js. Host harus HTTPS dan
+harus sama dengan allowlist backend agar preview `next/image` dan validasi API
+memiliki kebijakan yang konsisten.
 
 ## 🧪 Testing & Kualitas Kode
 - Unit test menggunakan **Vitest** dan **Testing Library**.

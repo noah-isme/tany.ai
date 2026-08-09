@@ -42,12 +42,12 @@ type ProjectResponse struct {
 // ProjectReorderItem describes reorder payload.
 type ProjectReorderItem struct {
 	ID    uuid.UUID `json:"id" binding:"required"`
-	Order int       `json:"order" binding:"required,min=0"`
+	Order int       `json:"order" binding:"min=0"`
 }
 
 // ProjectFeatureRequest toggles featured flag.
 type ProjectFeatureRequest struct {
-	IsFeatured bool `json:"is_featured" binding:"required"`
+	IsFeatured *bool `json:"is_featured" binding:"required"`
 }
 
 // ToModel converts request to models.Project.

@@ -28,6 +28,7 @@
 - **AI personalization & semantic memory** – pgvector menyimpan embedding profil, layanan, proyek, dan tulisan eksternal; chat handler otomatis menambahkan instruksi persona sehingga gaya jawab konsisten dengan tone penulis.【F:backend/migrations/202503150000_add_embeddings.up.sql†L1-L44】【F:backend/internal/embedding/service.go†L1-L280】【F:backend/internal/handlers/chat_handler.go†L27-L206】【F:backend/internal/services/prompt/personalization.go†L1-L49】
 - **Upload & Storage terproteksi** – Admin dapat mengunggah avatar/gambar proyek ke Supabase/S3 dengan validasi MIME, sanitasi SVG, rate limit, dan logging rinci.【F:backend/internal/handlers/admin/uploads.go†L21-L214】【F:backend/internal/storage/factory.go†L9-L63】
 - **Autentikasi & otorisasi** – JWT access/refresh token dengan cookie aman, middleware role-guard admin, rate limiter login/upload/chat, serta middleware Next.js untuk proteksi route.【F:backend/internal/auth/jwt.go†L16-L137】【F:frontend/middleware.ts†L1-L60】【F:backend/internal/server/server.go†L58-L108】
+- **Operasi admin yang tahan kegagalan** – Reindex dan external sync berjalan sebagai background job dengan status, mutual exclusion, dan reindex embedding atomik; analytics memiliki retensi otomatis.【F:backend/internal/jobs/manager.go†L1-L153】【F:backend/internal/embedding/repository.go†L84-L143】【F:backend/internal/analytics/service.go†L90-L147】
 - **Keamanan & observabilitas produksi** – Header keamanan default, Content Security Policy, redirect HTTPS di middleware Next.js, structured JSON logging, dan panic recovery pada API.【F:backend/internal/middleware/security.go†L1-L15】【F:frontend/next.config.ts†L3-L52】【F:backend/internal/middleware/logger.go†L1-L23】【F:backend/internal/middleware/recover.go†L1-L19】
 - **CI/CD otomatis** – Workflow GitHub Actions menjalankan lint, unit test, build, dan Playwright e2e untuk backend dan frontend di setiap push/PR, plus workflow terjadwal untuk sinkronisasi sumber eksternal.【F:.github/workflows/ci.yml†L1-L88】【F:.github/workflows/external-sync.yml†L1-L83】
 
@@ -37,13 +38,13 @@
 
 1. Pastikan dependensi Go (≥1.24) dan Node.js (≥20) terpasang, kemudian install paket frontend: `npm install --prefix frontend`.
 2. Salin variabel contoh lalu sesuaikan kredensial Postgres & storage: `cp backend/.env.example backend/.env`.
-3. Jalankan migrasi & seed: `make migrate` lalu `make seed`.
+3. Jalankan migrasi & seed: `make migrate` lalu `ADMIN_BOOTSTRAP_PASSWORD='<password-kuat-sekali-pakai>' make seed`.
 4. Mulai seluruh stack lokal:
    ```bash
    make dev
    # buka http://localhost:3000 untuk frontend & http://localhost:8080 untuk API
    ```
-5. Gunakan kredensial seeding default `admin@example.com / Admin#12345` untuk masuk ke panel admin.
+5. Masuk menggunakan email admin yang dibuat saat provisioning dan password bootstrap yang disimpan di secret manager. Seeder hanya membuat password pada akun baru dan tidak pernah menimpa password yang sudah ada.
 
 ## 🚢 Deployment ke Server
 
@@ -139,6 +140,8 @@ Panduan lebih rinci tersedia di dokumen berikut:
 - [Arsitektur end-to-end](./docs/ARCHITECTURE.md)
 - [Panduan operasional Admin](./docs/ADMIN_GUIDE.md)
 - [Panduan AI personalization](./docs/AI_PERSONALIZATION_GUIDE.md)
+- [Panduan analytics](./docs/ANALYTICS_GUIDE.md)
+- [Panduan integrasi eksternal](./docs/INTEGRATIONS_NOAHISME.md)
 - [Panduan deployment & konfigurasi environment](./docs/DEPLOYMENT.md)
 - [Checklist Release v1.1.0](./RELEASE_CHECKLIST.md)
 - [Laporan QA rilis v1.1.0](./docs/QA_RELEASE_V1.1.0.md)
@@ -157,4 +160,3 @@ Panduan lebih rinci tersedia di dokumen berikut:
 ## 📄 License
 
 MIT License © tany.ai. Silakan gunakan atau fork untuk kebutuhan Anda sendiri.
-

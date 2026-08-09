@@ -19,6 +19,17 @@ type ProjectRepository interface {
 	SetFeatured(ctx context.Context, id uuid.UUID, featured bool) (models.Project, error)
 }
 
+// ProjectLookupRepository is implemented by repositories that can load an
+// existing project before applying an update.
+type ProjectLookupRepository interface {
+	Get(ctx context.Context, id uuid.UUID) (models.Project, error)
+}
+
+// ProjectOrderRepository supplies the next order for a newly created project.
+type ProjectOrderRepository interface {
+	NextOrder(ctx context.Context) (int, error)
+}
+
 // NewProjectRepository constructs SQL-backed project repository.
 func NewProjectRepository(db *sqlx.DB) ProjectRepository {
 	return &projectRepository{db: db}
@@ -26,6 +37,25 @@ func NewProjectRepository(db *sqlx.DB) ProjectRepository {
 
 type projectRepository struct {
 	db *sqlx.DB
+}
+
+func (r *projectRepository) Get(ctx context.Context, id uuid.UUID) (models.Project, error) {
+	var project models.Project
+	if err := r.db.GetContext(ctx, &project, `SELECT id, title, description, tech_stack, image_url, project_url, category, duration_label, price_label, budget_label, "order", is_featured FROM projects WHERE id = $1`, id); err != nil {
+		if err == sql.ErrNoRows {
+			return models.Project{}, ErrNotFound
+		}
+		return models.Project{}, err
+	}
+	return project, nil
+}
+
+func (r *projectRepository) NextOrder(ctx context.Context) (int, error) {
+	var next int
+	if err := r.db.GetContext(ctx, &next, `SELECT COALESCE(MAX("order"), -1) + 1 FROM projects`); err != nil {
+		return 0, err
+	}
+	return next, nil
 }
 
 func (r *projectRepository) List(ctx context.Context, params ListParams) ([]models.Project, int64, error) {

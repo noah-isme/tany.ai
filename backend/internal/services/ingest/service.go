@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -39,6 +40,7 @@ type conditionalHeaders struct {
 // Service orchestrates syncing external knowledge sources.
 type Service struct {
 	client     *http.Client
+	lookupIP   func(context.Context, string, string) ([]net.IP, error)
 	limiter    *rate.Limiter
 	sanitizer  *bluemonday.Policy
 	allowlist  map[string]struct{}
@@ -93,14 +95,14 @@ func NewService(timeout time.Duration, rpm int, allowlist []string, opts ...Opti
 	}
 	allowed := make(map[string]struct{}, len(allowlist))
 	for _, host := range allowlist {
-		host = strings.ToLower(strings.TrimSpace(host))
+		host = normalizeHost(host)
 		if host != "" {
 			allowed[host] = struct{}{}
 		}
 	}
 
 	svc := &Service{
-		client:     &http.Client{Timeout: timeout},
+		lookupIP:   net.DefaultResolver.LookupIP,
 		limiter:    rate.NewLimiter(rate.Every(interval), 1),
 		sanitizer:  bluemonday.StrictPolicy(),
 		allowlist:  allowed,
@@ -108,6 +110,23 @@ func NewService(timeout time.Duration, rpm int, allowlist []string, opts ...Opti
 		userAgent:  defaultUserAgent,
 		maxPages:   defaultMaxPages,
 		retryCount: defaultRetries,
+	}
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		transport = &http.Transport{}
+	} else {
+		transport = transport.Clone()
+	}
+	// External ingestion must connect directly to the validated destination;
+	// environment proxies are not part of the source allowlist boundary.
+	transport.Proxy = nil
+	transport.DialContext = svc.dialContext
+	svc.client = &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			return svc.validateTarget(req.Context(), req.URL)
+		},
 	}
 	for _, opt := range opts {
 		opt(svc)
@@ -121,7 +140,7 @@ func (s *Service) Sync(ctx context.Context, source Source) (Result, error) {
 	if source.BaseURL == nil {
 		return Result{}, errors.New("base url missing")
 	}
-	if err := s.ensureHostAllowed(source.BaseURL.Host); err != nil {
+	if err := s.validateTarget(ctx, source.BaseURL); err != nil {
 		return Result{}, err
 	}
 
@@ -247,7 +266,7 @@ func (s *Service) parseSitemap(ctx context.Context, base *url.URL, body []byte) 
 			if !u.IsAbs() {
 				u = base.ResolveReference(u)
 			}
-			if err := s.ensureHostAllowed(u.Host); err != nil {
+			if err := s.validateTarget(ctx, u); err != nil {
 				continue
 			}
 			nested, err := s.retrieveNestedSitemap(ctx, u)
@@ -276,7 +295,7 @@ func (s *Service) parseSitemap(ctx context.Context, base *url.URL, body []byte) 
 			if !u.IsAbs() {
 				u = base.ResolveReference(u)
 			}
-			if err := s.ensureHostAllowed(u.Host); err != nil {
+			if err := s.validateTarget(ctx, u); err != nil {
 				continue
 			}
 			urls = append(urls, u.String())
@@ -451,6 +470,8 @@ func (s *Service) fetch(ctx context.Context, target *url.URL, cond *conditionalH
 		if err := s.ensureAllowed(ctx, target); err != nil {
 			return nil, nil, nil, err
 		}
+	} else if err := s.validateTarget(ctx, target); err != nil {
+		return nil, nil, nil, err
 	}
 
 	var lastErr error
@@ -508,14 +529,37 @@ func (s *Service) fetch(ctx context.Context, target *url.URL, cond *conditionalH
 }
 
 func (s *Service) ensureAllowed(ctx context.Context, target *url.URL) error {
-	if err := s.ensureHostAllowed(target.Host); err != nil {
+	if err := s.validateTarget(ctx, target); err != nil {
 		return err
 	}
 	return s.ensureRobots(ctx, target)
 }
 
+func (s *Service) validateTarget(ctx context.Context, target *url.URL) error {
+	if target == nil {
+		return errors.New("target url nil")
+	}
+	if !strings.EqualFold(target.Scheme, "https") {
+		return fmt.Errorf("external source URL must use HTTPS: %s", target)
+	}
+	if target.User != nil {
+		return fmt.Errorf("external source URL must not contain credentials: %s", target)
+	}
+	host := normalizeHost(target.Hostname())
+	if err := s.ensureHostAllowed(host); err != nil {
+		return err
+	}
+	if isBlockedHostname(host) {
+		return fmt.Errorf("blocked external source host %s", host)
+	}
+	if _, err := s.lookupPublicIPs(ctx, host); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *Service) ensureHostAllowed(host string) error {
-	host = strings.ToLower(host)
+	host = normalizeHost(host)
 	if host == "" {
 		return errors.New("empty host")
 	}
@@ -525,6 +569,94 @@ func (s *Service) ensureHostAllowed(host string) error {
 		}
 	}
 	return fmt.Errorf("host %s not in allowlist", host)
+}
+
+func normalizeHost(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if parsed, err := url.Parse("//" + host); err == nil && parsed.Hostname() != "" {
+		host = parsed.Hostname()
+	}
+	return strings.TrimSuffix(host, ".")
+}
+
+func isBlockedHostname(host string) bool {
+	host = normalizeHost(host)
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	if host == "metadata" || host == "instance-data" || host == "metadata.google.internal" || strings.HasSuffix(host, ".metadata.google.internal") {
+		return true
+	}
+	return false
+}
+
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	if ipv4 := ip.To4(); ipv4 != nil {
+		// Carrier-grade NAT is not a public destination and is commonly used
+		// for internal service networks.
+		if ipv4[0] == 100 && ipv4[1]&0xc0 == 0x40 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) lookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
+	if isBlockedHostname(host) {
+		return nil, fmt.Errorf("blocked external source host %s", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedIP(ip) {
+			return nil, fmt.Errorf("blocked external source IP %s", host)
+		}
+		return []net.IP{ip}, nil
+	}
+	lookupIP := s.lookupIP
+	if lookupIP == nil {
+		lookupIP = net.DefaultResolver.LookupIP
+	}
+	ips, err := lookupIP(ctx, "ip", host)
+	if err != nil {
+		return nil, fmt.Errorf("resolve external source host %s: %w", host, err)
+	}
+	public := make([]net.IP, 0, len(ips))
+	for _, ip := range ips {
+		if isBlockedIP(ip) {
+			return nil, fmt.Errorf("external source host %s resolves to blocked IP %s", host, ip)
+		}
+		public = append(public, ip)
+	}
+	if len(public) == 0 {
+		return nil, fmt.Errorf("external source host %s has no public address", host)
+	}
+	return public, nil
+}
+
+func (s *Service) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("invalid external source address %s: %w", address, err)
+	}
+	ips, err := s.lookupPublicIPs(ctx, normalizeHost(host))
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{}
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no public address available")
+	}
+	return nil, lastErr
 }
 
 func (s *Service) ensureRobots(ctx context.Context, target *url.URL) error {

@@ -5,9 +5,11 @@ sebagai konteks bagi AI assistant.
 
 ## 🚀 Fitur
 - Endpoint `GET /healthz` untuk pemeriksaan kesehatan database.
-- Endpoint `GET /api/v1/knowledge-base` yang mengagregasi profil, skills, layanan aktif, dan proyek dari PostgreSQL lengkap dengan cache in-memory + header `ETag`.
+- Endpoint `GET /api/v1/knowledge-base` yang mengagregasi profil, skills, layanan aktif, dan proyek dari PostgreSQL lengkap dengan cache in-memory single-flight, invalidasi versi lintas instance, dan header `ETag`.
 - Endpoint `POST /api/v1/chat` yang menyusun prompt grounded dari knowledge base internal, meneruskan ke provider AI (Gemini atau mock), serta menyimpan riwayat percakapan ke tabel `chat_history`.
 - Invalidasi cache otomatis ketika data admin (profil/skills/services/projects) berubah.
+- Analytics admin dengan rentang tanggal half-open, metrik session/user yang terpisah, dan cleanup retensi harian.
+- Reindex embedding dan external sync berjalan sebagai background job dengan status dan guard concurrency.
 - Rate limit dan logging terstruktur untuk endpoint publik (`/knowledge-base`, `/chat`).
 
 ## 🤖 AI Provider
@@ -23,6 +25,7 @@ internal/server/         # Konfigurasi Gin dan routing
 internal/handlers/       # Handler HTTP (chat, admin, health)
 internal/services/kb     # Aggregator knowledge base + cache
 internal/services/prompt # Builder prompt yang aman
+internal/jobs/           # Coordinator job reindex/sync dan endpoint status
 internal/repos/          # Repository database (profil, skills, services, projects, chat history)
 ```
 
@@ -36,6 +39,8 @@ Unit test mencakup:
 - Prompt builder menghasilkan struktur teks konsisten.
 - Handler chat menyimpan riwayat dan men-set header/metadata.
 - Repository `chat_history` untuk memastikan SQL dijalankan benar.
+- Job manager menolak reindex dan sync yang berjalan bersamaan.
+- Analytics menghitung session terpisah dari user teridentifikasi dan menghapus data melewati retensi.
 
 ## 🌱 Seeder & Test Notes
 - Seeder kini menggunakan `go:embed` untuk memaketkan data JSON dalam `internal/seed/data`. Tidak ada lagi ketergantungan pada working directory saat membaca file.
@@ -62,6 +67,11 @@ make seed                   # isi contoh data profil/skills/services/projects
 
 Endpoint `GET /healthz` akan mengembalikan status koneksi database melalui field `database`.
 
+Migrasi harus dijalankan sebelum server start, termasuk migrasi untuk kolom
+session analytics dan tabel `knowledge_base_cache_version`. Pada deployment
+multi-instance, semua API harus berbagi database yang sama agar invalidasi cache
+terdistribusi bekerja.
+
 ## 🛠️ Admin API (Preview)
 
 Backend menyediakan sekumpulan endpoint `REST` di bawah `/api/admin/*` untuk mengelola knowledge base. Semua response sukses menggunakan bentuk `{ "data": ... }` (atau `{items, page, limit, total}` untuk list) dan format error tunggal `{ "error": { code, message, details } }`.
@@ -75,6 +85,10 @@ Backend menyediakan sekumpulan endpoint `REST` di bawah `/api/admin/*` untuk men
 ### Profil
 - `GET /api/admin/profile`
 - `PUT /api/admin/profile`
+
+`avatar_url` harus berupa URL HTTPS dengan host exact yang diizinkan oleh
+`AVATAR_ALLOWED_HOSTS` atau host storage publik yang dikonfigurasi. Endpoint
+storage internal tidak boleh dipakai sebagai avatar.
 
 Contoh request:
 ```http
@@ -163,12 +177,28 @@ Content-Type: application/json
 { "is_featured": true }
 ```
 
-### Uploads (stub)
+### Background jobs
+- `GET /api/admin/jobs/:id`
+- `POST /api/admin/external/sources/:id/sync` mengembalikan `202` dengan `jobId`.
+- `POST /api/admin/personalization/reindex` mengembalikan `202` dengan `jobId`.
+
+Polling status sampai `succeeded` atau `failed`. Jika sync atau reindex lain
+sedang berjalan, API mengembalikan `409`; jangan menjalankan dua operasi ini
+bersamaan.
+
+### Uploads
 - `POST /api/admin/uploads`
 
-Response saat ini:
+Response sukses:
 ```json
-{ "data": { "message": "upload stub" } }
+{
+  "data": {
+    "url": "https://cdn.example.com/uploads/2026/08/09/file.png",
+    "key": "uploads/2026/08/09/file.png",
+    "contentType": "image/png",
+    "size": 12345
+  }
+}
 ```
 
 ## 🔁 Workflow Pengembangan
@@ -191,12 +221,15 @@ go build ./...
    # edit .env dan set JWT_SECRET, ACCESS_TOKEN_TTL_MIN, REFRESH_TOKEN_TTL_DAY, dsb.
    ```
 
-2. Jalankan migrasi dan seed untuk membuat akun admin default `admin@example.com / Admin#12345`.
+2. Jalankan migrasi dan seed. Akun admin pertama dibuat hanya jika `ADMIN_BOOTSTRAP_PASSWORD` diberikan.
 
    ```bash
    make migrate
-   make seed
+   ADMIN_BOOTSTRAP_PASSWORD='<password-kuat-sekali-pakai>' make seed
    ```
+
+   `ADMIN_BOOTSTRAP_PASSWORD` hanya digunakan ketika akun admin belum ada. Seeder
+   tidak menyimpan password dan tidak pernah mengganti password akun yang sudah ada.
 
 3. Login melalui endpoint berikut untuk mendapatkan access token dan cookie refresh:
 
@@ -204,7 +237,7 @@ go build ./...
    POST /api/auth/login
    Content-Type: application/json
 
-   { "email": "admin@example.com", "password": "Admin#12345" }
+   { "email": "admin@example.com", "password": "<password-yang-dipakai-saat-bootstrap>" }
    ```
 
    Response akan berisi `accessToken` (Bearer JWT) dan informasi user, serta mengatur cookie `__Host_refresh` (HttpOnly, Secure) untuk keperluan refresh.
@@ -214,16 +247,20 @@ go build ./...
 > **Catatan**
 > - Semua request ke `/api/admin/**` harus menyertakan header `Authorization: Bearer <accessToken>`.
 > - Login dibatasi default 5 percobaan per menit per kombinasi IP/email.
-> - Password admin dapat diubah dengan membuat hash bcrypt baru (misal melalui skrip Go) dan memperbarui seed/data user.
+> - Password admin dikelola di luar seed melalui mekanisme perubahan password operasional.
+
+### Analytics
+
+Endpoint admin analytics berada di `/api/admin/analytics`. `from` inklusif dan
+`to` eksklusif; nilai date-only pada `to` mencakup seluruh hari tersebut.
+`unique_sessions` menghitung chat/session berbeda, sedangkan `unique_users`
+hanya menghitung user ID terautentikasi. `ANALYTICS_RETENTION_DAYS` menghapus
+event dan ringkasan lama secara otomatis setiap hari.
 
 ## ✅ Checklist & Catatan
 
 - [x] CRUD Profile/Skills/Services/Projects + reorder/toggle/feature
-- [x] Middleware guard stub untuk PR berikutnya
-- [x] Unit test handler (200/400/401/403/404)
-- [x] Upload stub siap integrasi storage
-
-Risiko & tindak lanjut:
-- Integrasi auth & role-based access akan dilanjutkan pada PR-3.
-- Endpoint uploads masih stub; integrasi storage/S3 direncanakan di PR-5.
-- Sinkronisasi knowledge base `/api/v1/knowledge-base` dengan data admin akan dilakukan pada PR-6.
+- [x] JWT access/refresh cookie, logout revoke, dan admin role guard
+- [x] Storage Supabase/S3 dengan validasi upload dan allowlist avatar
+- [x] Background jobs untuk reindex/sync dengan endpoint status
+- [x] Unit test handler (200/400/401/403/404) dan repository

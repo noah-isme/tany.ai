@@ -21,7 +21,7 @@ type SkillResponse struct {
 // SkillReorderItem represents a request body entry for reorder endpoints.
 type SkillReorderItem struct {
 	ID    uuid.UUID `json:"id" binding:"required"`
-	Order int       `json:"order" binding:"required,min=0"`
+	Order int       `json:"order" binding:"min=0"`
 }
 
 // NewSkillResponse converts a skill model to response.

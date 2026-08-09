@@ -40,7 +40,10 @@ describe("ExternalIntegrationView", () => {
   it("syncs source and shows success message", async () => {
     const syncSourceMock = vi
       .fn()
-      .mockResolvedValue({ success: true, data: { itemsUpserted: 2, message: "Sinkron berhasil" } });
+      .mockResolvedValue({
+        success: true,
+        data: { jobId: "job-1", type: "external_sync", status: "queued" },
+      });
     const toggleItemMock = vi
       .fn()
       .mockResolvedValue({ success: true, data: { ...baseItem, visible: true } });
@@ -60,12 +63,15 @@ describe("ExternalIntegrationView", () => {
       expect(syncSourceMock).toHaveBeenCalledWith("source-1");
     });
 
-    expect(await screen.findByText(/sinkron berhasil/i)).toBeInTheDocument();
+    expect(await screen.findByText(/sinkronisasi dijadwalkan/i)).toBeInTheDocument();
     expect(refreshMock).toHaveBeenCalled();
   });
 
   it("toggles item visibility", async () => {
-    const syncSourceMock = vi.fn().mockResolvedValue({ success: true, data: { itemsUpserted: 0 } });
+    const syncSourceMock = vi.fn().mockResolvedValue({
+      success: true,
+      data: { jobId: "job-2", type: "external_sync", status: "queued" },
+    });
     const toggleItemMock = vi.fn().mockResolvedValue({ success: true, data: { ...baseItem, visible: false } });
 
     render(

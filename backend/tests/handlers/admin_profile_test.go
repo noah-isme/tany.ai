@@ -75,7 +75,7 @@ func TestAdminProfilePutSuccess(t *testing.T) {
 		},
 	}
 	var invalidated bool
-	router := setupProfileRouter(repo, func() { invalidated = true })
+	router := setupProfileRouter(repo, func() { invalidated = true }, "example.com")
 
 	payload := map[string]string{
 		"name":       "Jane Doe",
@@ -95,6 +95,26 @@ func TestAdminProfilePutSuccess(t *testing.T) {
 	require.True(t, invalidated)
 }
 
+func TestAdminProfilePutRejectsUnapprovedAvatarHost(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	repo := &profileRepoStub{}
+	router := setupProfileRouter(repo, nil, "images.example-cdn.com")
+	payload := map[string]string{
+		"name":       "Jane Doe",
+		"title":      "Designer",
+		"avatar_url": "https://attacker.example/avatar.png",
+	}
+	body, _ := json.Marshal(payload)
+
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/profile", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Equal(t, uuid.Nil, repo.lastUpsert.ID)
+}
+
 func TestAdminProfileGetNotFound(t *testing.T) {
 	t.Setenv("ENABLE_ADMIN_GUARD", "false")
 	repo := &profileRepoStub{getErr: repos.ErrNotFound}
@@ -107,11 +127,11 @@ func TestAdminProfileGetNotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
-func setupProfileRouter(repo repos.ProfileRepository, invalidate func()) *gin.Engine {
+func setupProfileRouter(repo repos.ProfileRepository, invalidate func(), allowedHosts ...string) *gin.Engine {
 	if invalidate == nil {
 		invalidate = func() {}
 	}
-	handler := admin.NewProfileHandler(repo, invalidate)
+	handler := admin.NewProfileHandler(repo, invalidate, allowedHosts...)
 	router := gin.New()
 	group := router.Group("/api/admin")
 	group.GET("/profile", handler.Get)

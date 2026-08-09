@@ -13,8 +13,11 @@ func TestGeminiGenerateSuccess(t *testing.T) {
 		if r.Method != http.MethodPost {
 			t.Fatalf("expected POST request")
 		}
-		if got := r.URL.Query().Get("key"); got != "secret" {
-			t.Fatalf("expected key query param, got %q", got)
+		if got := r.Header.Get("x-goog-api-key"); got != "secret" {
+			t.Fatalf("expected API key header, got %q", got)
+		}
+		if got := r.URL.Query().Get("key"); got != "" {
+			t.Fatalf("API key must not be sent in query string")
 		}
 		response := map[string]any{
 			"candidates": []any{

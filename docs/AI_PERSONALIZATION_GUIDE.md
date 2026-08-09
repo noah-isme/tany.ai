@@ -18,7 +18,7 @@ Fase ini menambahkan memori semantik ke Tany.AI sehingga jawaban dapat meniru ga
 | `ENABLE_PERSONALIZATION` | `false` | Mengaktifkan pipeline personalisasi. |
 | `EMBEDDING_PROVIDER` | `openai` | Provider embedding yang digunakan. |
 | `EMBEDDING_MODEL` | `text-embedding-3-large` | Model embedding saat `EMBEDDING_PROVIDER=openai`. |
-| `EMBEDDING_DIM` | `1536` | Dimensi vektor. Harus cocok dengan model provider. |
+| `EMBEDDING_DIM` | `1536` | Dimensi vektor yang divalidasi saat startup dan harus tetap `1536` untuk schema saat ini. |
 | `EMBEDDING_CACHE_TTL` | `24h` | TTL cache in-memory untuk hasil similarity. |
 | `PERSONALIZATION_WEIGHT` | `0.65` | Bobot default instruksi persona di prompt. |
 | `OPENAI_API_KEY` | — | Wajib diisi jika menggunakan provider OpenAI. |
@@ -26,9 +26,9 @@ Fase ini menambahkan memori semantik ke Tany.AI sehingga jawaban dapat meniru ga
 ## Pipeline Reindexing
 
 1. Admin membuka `/admin/personalization` dan menekan **Reindex embedding**.
-2. Handler backend memuat snapshot knowledge base terkini dan memanggil `embedding.Service.Reindex`.
-3. Service menghapus embedding lama, menghasilkan vektor baru (profil, layanan, proyek, post), dan menyimpannya ke tabel `embeddings`.
-4. Timestamp `lastReindexedAt` diperbarui di `embedding_config`. Panel admin otomatis menampilkan status terbaru setelah halaman direfresh.
+2. Endpoint mengembalikan job ID segera; status dapat dipantau melalui `GET /api/admin/jobs/{id}`. Sync eksternal dan reindex tidak berjalan bersamaan.
+3. Service menghasilkan vektor baru (profil, layanan, proyek, post) ke staging lalu menukar seluruh set secara atomik setelah semua provider call berhasil. Kegagalan aman untuk dicoba ulang tanpa mengosongkan indeks aktif.
+4. Timestamp `lastReindexedAt` diperbarui di `embedding_config` setelah job berhasil. Panel admin menampilkan bahwa job telah dijadwalkan.
 
 Untuk menjalankan reindex manual dari terminal (misal pada skrip):
 
@@ -58,7 +58,7 @@ Setelah reset, lakukan reindex untuk mengisi ulang vektor.
 ## QA Checklist
 
 1. **Reindex sukses**: Tombol reindex mengembalikan pesan sukses dan jumlah embedding bertambah (cek admin + log DB).
-2. **Prompt**: Saat chat, inspeksi `prompt` pada response API `/api/v1/chat` dan pastikan terdapat blok *Instruksi personalisasi* ketika fitur aktif.
+2. **Prompt**: Gunakan provider stub/test atau metrik prompt internal untuk memastikan blok *Instruksi personalisasi* dibuat ketika fitur aktif; endpoint publik tidak mengembalikan isi prompt.
 3. **Fallback**: Nonaktifkan `ENABLE_PERSONALIZATION` dan pastikan slider terkunci, prompt kembali ke format lama.
 4. **Latency**: Pastikan waktu respon tidak melebihi 2x baseline pada 5 percobaan berurutan.
 5. **Akurasi**: Bandingkan 10 sample percakapan sebelum/sesudah personalisasi, cari peningkatan tone & relevansi minimal 20% berdasarkan rubric QA.
@@ -73,4 +73,3 @@ Setelah reset, lakukan reindex untuk mengisi ulang vektor.
 
 - [pgvector documentation](https://github.com/pgvector/pgvector)
 - [OpenAI embeddings API](https://platform.openai.com/docs/api-reference/embeddings)
-

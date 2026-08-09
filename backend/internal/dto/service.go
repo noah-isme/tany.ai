@@ -41,7 +41,7 @@ type ServiceToggleRequest struct {
 // ServiceReorderItem describes reorder payload entries.
 type ServiceReorderItem struct {
 	ID    uuid.UUID `json:"id" binding:"required"`
-	Order int       `json:"order" binding:"required,min=0"`
+	Order int       `json:"order" binding:"min=0"`
 }
 
 // ToModel converts request to models.Service.

@@ -1,7 +1,11 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
+	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -12,14 +16,22 @@ import (
 
 // ProfileHandler handles admin profile endpoints.
 type ProfileHandler struct {
-	repo       repos.ProfileRepository
-	invalidate func()
+	repo               repos.ProfileRepository
+	invalidate         func()
+	allowedAvatarHosts []string
 }
 
 // NewProfileHandler constructs a ProfileHandler.
-func NewProfileHandler(repo repos.ProfileRepository, invalidate func()) *ProfileHandler {
+func NewProfileHandler(repo repos.ProfileRepository, invalidate func(), allowedAvatarHosts ...string) *ProfileHandler {
 	ensureValidators()
-	return &ProfileHandler{repo: repo, invalidate: invalidate}
+	if len(allowedAvatarHosts) == 0 {
+		allowedAvatarHosts = configuredAvatarHosts()
+	}
+	return &ProfileHandler{
+		repo:               repo,
+		invalidate:         invalidate,
+		allowedAvatarHosts: allowedAvatarHosts,
+	}
 }
 
 // Get returns the current profile or 404 if missing.
@@ -38,6 +50,10 @@ func (h *ProfileHandler) Put(c *gin.Context) {
 		respondValidationError(c, err)
 		return
 	}
+	if err := dto.ValidateAvatarURL(req.AvatarURL, h.allowedAvatarHosts); err != nil {
+		respondValidationError(c, err)
+		return
+	}
 
 	model := req.ToModel(uuid.Nil)
 	profile, err := h.repo.Upsert(c.Request.Context(), model)
@@ -51,4 +67,41 @@ func (h *ProfileHandler) Put(c *gin.Context) {
 	}
 
 	httpapi.RespondData(c, http.StatusOK, dto.NewProfileResponse(profile))
+}
+
+func configuredAvatarHosts() []string {
+	values := make([]string, 0, 6)
+	values = append(values, strings.Split(os.Getenv("AVATAR_ALLOWED_HOSTS"), ",")...)
+	values = append(values,
+		os.Getenv("SUPABASE_URL"),
+		os.Getenv("SUPABASE_PUBLIC_URL"),
+		os.Getenv("S3_PUBLIC_BASE_URL"),
+	)
+	if bucket, region := strings.TrimSpace(os.Getenv("S3_BUCKET")), strings.TrimSpace(os.Getenv("S3_REGION")); bucket != "" && region != "" {
+		values = append(values, fmt.Sprintf("https://%s.s3.%s.amazonaws.com", bucket, region))
+	}
+
+	hosts := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		candidate := value
+		if !strings.Contains(candidate, "://") {
+			candidate = "https://" + candidate
+		}
+		parsed, err := url.Parse(candidate)
+		if err != nil || parsed.Hostname() == "" {
+			continue
+		}
+		host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+		if _, exists := seen[host]; exists {
+			continue
+		}
+		seen[host] = struct{}{}
+		hosts = append(hosts, host)
+	}
+	return hosts
 }

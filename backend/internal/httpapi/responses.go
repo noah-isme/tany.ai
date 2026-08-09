@@ -11,6 +11,7 @@ const (
 	ErrorCodeUnauthorized    ErrorCode = "UNAUTHORIZED"
 	ErrorCodeForbidden       ErrorCode = "FORBIDDEN"
 	ErrorCodeTooManyRequests ErrorCode = "TOO_MANY_REQUESTS"
+	ErrorCodeConflict        ErrorCode = "CONFLICT"
 	ErrorCodeInternal        ErrorCode = "INTERNAL"
 	ErrorCodeExternal        ErrorCode = "EXTERNAL_ERROR"
 )

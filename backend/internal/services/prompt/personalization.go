@@ -33,7 +33,7 @@ func BuildPersonalizedPrompt(base kb.KnowledgeBase, question string, personaliza
 		builder.WriteString("\n")
 	}
 	builder.WriteString("Pastikan jawaban tetap akurat dan profesional sambil menjaga karakter personal.")
-	return builder.String()
+	return TruncateRunes(builder.String(), MaxContextRunes)
 }
 
 func formatSnippet(snippet embedding.Snippet) string {

@@ -6,6 +6,7 @@ type SummaryMetrics = {
   successRate: number;
   conversions: number;
   uniqueUsers: number;
+  uniqueSessions: number;
   conversionRate: number;
 };
 
@@ -31,6 +32,7 @@ export function calculateSummaryMetrics(summary?: AnalyticsSummary | null): Summ
     successRate: summary?.successRate ?? 0,
     conversions,
     uniqueUsers: summary?.uniqueUsers ?? 0,
+    uniqueSessions: summary?.uniqueSessions ?? summary?.uniqueUsers ?? 0,
     conversionRate: chats === 0 ? 0 : conversions / chats,
   };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -37,6 +37,7 @@ type ChatWindowProps = {
 };
 
 export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
+  const shouldReduceMotion = useReducedMotion();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
@@ -104,9 +105,9 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
     if (!containerRef.current) return;
     containerRef.current.scrollTo({
       top: containerRef.current.scrollHeight,
-      behavior: "smooth",
+      behavior: shouldReduceMotion ? "auto" : "smooth",
     });
-  }, [orderedMessages, isLoading]);
+  }, [orderedMessages, isLoading, shouldReduceMotion]);
 
   const handleQuickReply = (text: string) => {
     if (isLoading) {
@@ -132,9 +133,10 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
       >
         {assistSnippet ? (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="rounded-3xl bg-white/10 p-4 text-sm leading-relaxed text-white/75 shadow-sm"
+            initial={shouldReduceMotion ? false : { opacity: 0, y: -12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={shouldReduceMotion ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 22 }}
+            className="rounded-3xl border border-cyan-400/20 bg-gradient-to-r from-cyan-500/10 via-white/10 to-purple-500/10 p-4 text-sm leading-relaxed text-white/80 shadow-md backdrop-blur-md"
           >
             {assistSnippet}
           </motion.div>
@@ -149,10 +151,10 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
           {orderedMessages.map((message) => (
             <motion.div
               key={message.id}
-              initial={{ opacity: 0, y: 24 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -12 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
+              initial={shouldReduceMotion ? false : { opacity: 0, y: 20, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={shouldReduceMotion ? undefined : { opacity: 0, y: -10, scale: 0.95 }}
+              transition={shouldReduceMotion ? { duration: 0 } : { type: "spring", stiffness: 350, damping: 22 }}
             >
               <ChatBubble message={message} />
             </motion.div>
@@ -165,15 +167,17 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
         {quickReplies.length ? (
           <div className="flex flex-wrap gap-2">
             {quickReplies.map((reply) => (
-              <button
+              <motion.button
                 key={reply}
                 type="button"
                 onClick={() => handleQuickReply(reply)}
                 disabled={isLoading}
-                className="rounded-full border border-white/15 px-3 py-1.5 text-sm text-white/80 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
+                whileHover={shouldReduceMotion ? undefined : { scale: 1.05, y: -2 }}
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
+                className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-sm text-white/80 transition-colors hover:border-cyan-400/40 hover:bg-white/15 hover:text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
               >
                 {reply}
-              </button>
+              </motion.button>
             ))}
           </div>
         ) : null}
@@ -201,7 +205,7 @@ function KnowledgeSkeleton() {
       {[0, 1, 2].map((index) => (
         <div
           key={index}
-          className="animate-pulse rounded-3xl border border-white/5 bg-white/[0.08] p-4"
+          className="animate-pulse motion-reduce:animate-none rounded-3xl border border-white/5 bg-white/[0.08] p-4"
         >
           <div className="h-3 w-1/4 rounded-full bg-white/10" />
           <div className="mt-3 h-4 w-3/4 rounded-full bg-white/10" />
@@ -213,33 +217,36 @@ function KnowledgeSkeleton() {
 }
 
 function TypingIndicator() {
+  const shouldReduceMotion = useReducedMotion();
   return (
     <div className="flex justify-start">
-      <div className="rounded-3xl bg-white/10 px-4 py-2 text-xs text-white/80">
-        <motion.div
-          className="flex items-center gap-1"
-          initial="animate"
-          animate="animate"
-          variants={{
-            animate: {
-              transition: { staggerChildren: 0.16, repeat: Infinity },
-            },
-          }}
-        >
+      <div className="rounded-3xl border border-cyan-400/20 bg-white/10 px-4 py-2.5 text-xs text-white/80 backdrop-blur-md">
+        <div className="flex items-center gap-1.5">
           {[0, 1, 2].map((index) => (
-            <motion.span
-              key={index}
-              className="inline-block h-2 w-2 rounded-full bg-white/70"
-              variants={{
-                animate: {
-                  opacity: [0.3, 1, 0.3],
-                  scale: [0.9, 1.1, 0.9],
-                  transition: { duration: 0.9, repeat: Infinity },
-                },
-              }}
-            />
+            shouldReduceMotion ? (
+              <span
+                key={index}
+                className="inline-block h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
+              />
+            ) : (
+              <motion.span
+                key={index}
+                className="inline-block h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
+                animate={{
+                  y: [0, -5, 0],
+                  opacity: [0.4, 1, 0.4],
+                  scale: [0.85, 1.2, 0.85],
+                }}
+                transition={{
+                  duration: 0.7,
+                  repeat: Infinity,
+                  delay: index * 0.15,
+                  ease: "easeInOut",
+                }}
+              />
+            )
           ))}
-        </motion.div>
+        </div>
       </div>
     </div>
   );

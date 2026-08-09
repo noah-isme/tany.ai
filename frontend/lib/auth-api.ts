@@ -1,7 +1,10 @@
-import { apiFetch } from "./api-client";
+import { cookies, headers } from "next/headers";
+
+import { ApiError } from "./api-client";
+import { getSetCookieHeaders } from "./auth-cookies";
 
 export type LoginResponse = {
-  accessToken: string;
+  accessToken?: string;
   user: {
     id: string;
     email: string;
@@ -10,17 +13,71 @@ export type LoginResponse = {
   };
 };
 
-export async function loginRequest(email: string, password: string): Promise<LoginResponse> {
-  return apiFetch<LoginResponse>("/api/auth/login", {
+export type AuthRequestResult<T> = {
+  data: T;
+  setCookies: string[];
+};
+
+export async function loginRequest(email: string, password: string): Promise<AuthRequestResult<LoginResponse>> {
+  return requestAuth<LoginResponse>("/api/auth/login", {
     method: "POST",
     body: { email, password },
-    withAuth: false,
   });
 }
 
-export async function logoutRequest(): Promise<void> {
-  await apiFetch("/api/auth/logout", {
+export async function refreshRequest(): Promise<AuthRequestResult<LoginResponse>> {
+  return requestAuth<LoginResponse>("/api/auth/refresh", { method: "POST" });
+}
+
+export async function logoutRequest(): Promise<AuthRequestResult<null>> {
+  return requestAuth<null>("/api/auth/logout", {
     method: "POST",
-    withAuth: true,
   });
+}
+
+async function requestAuth<T>(path: string, init: { method: string; body?: unknown }): Promise<AuthRequestResult<T>> {
+  const cookieStore = await cookies();
+  const requestHeaders = new Headers({ Accept: "application/json" });
+  const cookieHeader = cookieStore.toString();
+  if (cookieHeader) {
+    requestHeaders.set("Cookie", cookieHeader);
+  }
+
+  let requestBody: string | undefined;
+  if (init.body !== undefined) {
+    requestBody = JSON.stringify(init.body);
+    requestHeaders.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${await resolveSameOrigin()}${path}`, {
+    method: init.method,
+    headers: requestHeaders,
+    body: requestBody,
+    cache: "no-store",
+  });
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const payload = isJson ? await response.json() : null;
+
+  if (!response.ok) {
+    const body = isJson && payload && typeof payload === "object" && "error" in payload
+      ? (payload as { error?: { message?: string; code?: string; details?: unknown } }).error
+      : undefined;
+    throw new ApiError(body?.message ?? "request failed", response.status, body);
+  }
+
+  return { data: payload as T, setCookies: getSetCookieHeaders(response) };
+}
+
+async function resolveSameOrigin(): Promise<string> {
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host")?.split(",")[0]?.trim() ?? requestHeaders.get("host");
+  if (host) {
+    const protocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim()
+      ?? (process.env.NODE_ENV === "production" ? "https" : "http");
+    return `${protocol}://${host}`;
+  }
+
+  return process.env.NEXT_PUBLIC_APP_URL ?? process.env.APP_URL ?? "http://localhost:3000";
 }

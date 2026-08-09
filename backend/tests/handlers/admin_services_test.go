@@ -64,6 +64,21 @@ func TestAdminServicesToggleNotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+func TestAdminServicesReorderAcceptsZeroOrder(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	id := uuid.New()
+	repo := &serviceRepoStub{}
+	router := setupServicesRouter(repo)
+
+	body, _ := json.Marshal([]map[string]interface{}{{"id": id.String(), "order": 0}})
+	req := httptest.NewRequest(http.MethodPatch, "/api/admin/services/reorder", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusNoContent, rec.Code)
+}
+
 func setupServicesRouter(repo repos.ServiceRepository) *gin.Engine {
 	handler := admin.NewServiceHandler(repo, func() {})
 	router := gin.New()
@@ -86,6 +101,10 @@ type serviceRepoStub struct {
 	createErr     error
 	updateResult  models.Service
 	updateErr     error
+	lookupResult  models.Service
+	lookupErr     error
+	nextOrder     int
+	nextOrderErr  error
 	deleteErr     error
 	reorderErr    error
 	toggleResult  models.Service
@@ -116,6 +135,20 @@ func (s *serviceRepoStub) Update(ctx context.Context, service models.Service) (m
 		return service, nil
 	}
 	return s.updateResult, nil
+}
+
+func (s *serviceRepoStub) Get(ctx context.Context, id uuid.UUID) (models.Service, error) {
+	if s.lookupErr != nil {
+		return models.Service{}, s.lookupErr
+	}
+	if s.lookupResult.ID == uuid.Nil {
+		return models.Service{ID: id, IsActive: false, Order: 7}, nil
+	}
+	return s.lookupResult, nil
+}
+
+func (s *serviceRepoStub) NextOrder(ctx context.Context) (int, error) {
+	return s.nextOrder, s.nextOrderErr
 }
 
 func (s *serviceRepoStub) Delete(ctx context.Context, id uuid.UUID) error {

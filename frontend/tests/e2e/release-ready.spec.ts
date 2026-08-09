@@ -9,9 +9,10 @@ import {
 } from "./utils/auth";
 
 const ADMIN_EMAIL = "admin@example.com";
-const ADMIN_PASSWORD = "Password123!";
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD;
 
 test("release readiness end-to-end flow", async ({ page }) => {
+  test.skip(!ADMIN_PASSWORD, "E2E_ADMIN_PASSWORD is required for admin e2e tests");
   const loginResponse = await page.goto("/login");
   expect(loginResponse?.status()).toBe(200);
   expect(loginResponse?.headers()["content-security-policy"] ?? "").toContain("default-src 'self'");
@@ -24,7 +25,7 @@ test("release readiness end-to-end flow", async ({ page }) => {
   expect([301, 302, 307, 308]).toContain(redirectResponse.status());
   expect(redirectResponse.headers()["location"] ?? "").toMatch(/^https:/i);
 
-  const token = await authenticateAdmin(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+  const token = await authenticateAdmin(page, process.env.E2E_ADMIN_EMAIL ?? ADMIN_EMAIL, ADMIN_PASSWORD!);
   await page.goto("/admin");
   await expect(page.getByText(/Ringkasan Profil/i)).toBeVisible();
 

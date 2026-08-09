@@ -3,11 +3,32 @@ package analytics
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tanydotai/tanyai/backend/internal/httpapi"
 )
+
+const analyticsDateLayout = "2006-01-02"
+
+// parseAnalyticsBoundary accepts both date-only form values from the admin UI
+// and RFC3339 timestamps from API clients. Date-only ranges use an inclusive
+// start and an exclusive end, so selecting a day includes that entire day.
+func parseAnalyticsBoundary(raw string, end bool) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if len(raw) == len(analyticsDateLayout) {
+		parsed, err := time.ParseInLocation(analyticsDateLayout, raw, time.UTC)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if end {
+			parsed = parsed.AddDate(0, 0, 1)
+		}
+		return parsed, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
 
 // Handler exposes admin analytics endpoints.
 type Handler struct {
@@ -23,7 +44,7 @@ func NewHandler(service *Service) *Handler {
 func (h *Handler) Summary(c *gin.Context) {
 	filter := RangeFilter{}
 	if from := c.Query("from"); from != "" {
-		parsed, err := time.Parse(time.RFC3339, from)
+		parsed, err := parseAnalyticsBoundary(from, false)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid from timestamp", nil)
 			return
@@ -31,7 +52,7 @@ func (h *Handler) Summary(c *gin.Context) {
 		filter.Start = parsed
 	}
 	if to := c.Query("to"); to != "" {
-		parsed, err := time.Parse(time.RFC3339, to)
+		parsed, err := parseAnalyticsBoundary(to, true)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid to timestamp", nil)
 			return
@@ -53,7 +74,7 @@ func (h *Handler) Summary(c *gin.Context) {
 func (h *Handler) Events(c *gin.Context) {
 	filter := EventFilter{}
 	if from := c.Query("from"); from != "" {
-		parsed, err := time.Parse(time.RFC3339, from)
+		parsed, err := parseAnalyticsBoundary(from, false)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid from timestamp", nil)
 			return
@@ -61,7 +82,7 @@ func (h *Handler) Events(c *gin.Context) {
 		filter.Start = parsed
 	}
 	if to := c.Query("to"); to != "" {
-		parsed, err := time.Parse(time.RFC3339, to)
+		parsed, err := parseAnalyticsBoundary(to, true)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid to timestamp", nil)
 			return
@@ -96,7 +117,7 @@ func (h *Handler) Events(c *gin.Context) {
 func (h *Handler) Leads(c *gin.Context) {
 	filter := EventFilter{Type: "lead"}
 	if from := c.Query("from"); from != "" {
-		parsed, err := time.Parse(time.RFC3339, from)
+		parsed, err := parseAnalyticsBoundary(from, false)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid from timestamp", nil)
 			return
@@ -104,7 +125,7 @@ func (h *Handler) Leads(c *gin.Context) {
 		filter.Start = parsed
 	}
 	if to := c.Query("to"); to != "" {
-		parsed, err := time.Parse(time.RFC3339, to)
+		parsed, err := parseAnalyticsBoundary(to, true)
 		if err != nil {
 			httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid to timestamp", nil)
 			return

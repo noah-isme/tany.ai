@@ -50,6 +50,13 @@ func (h *SkillHandler) Create(c *gin.Context) {
 	skill := models.Skill{Name: req.Name}
 	if req.Order != nil {
 		skill.Order = *req.Order
+	} else if orderRepo, ok := h.repo.(repos.SkillOrderRepository); ok {
+		nextOrder, err := orderRepo.NextOrder(c.Request.Context())
+		if err != nil {
+			handleRepoError(c, err)
+			return
+		}
+		skill.Order = nextOrder
 	}
 
 	created, err := h.repo.Create(c.Request.Context(), skill)
@@ -80,6 +87,14 @@ func (h *SkillHandler) Update(c *gin.Context) {
 	}
 
 	skill := models.Skill{ID: id, Name: req.Name}
+	if lookup, ok := h.repo.(repos.SkillLookupRepository); ok {
+		skill, err = lookup.Get(c.Request.Context(), id)
+		if err != nil {
+			handleRepoError(c, err)
+			return
+		}
+		skill.Name = req.Name
+	}
 	if req.Order != nil {
 		skill.Order = *req.Order
 	}

@@ -18,6 +18,17 @@ type SkillRepository interface {
 	Reorder(ctx context.Context, pairs []models.Skill) error
 }
 
+// SkillLookupRepository is implemented by repositories that can load an
+// existing skill before applying an update.
+type SkillLookupRepository interface {
+	Get(ctx context.Context, id uuid.UUID) (models.Skill, error)
+}
+
+// SkillOrderRepository supplies the next order for a newly created skill.
+type SkillOrderRepository interface {
+	NextOrder(ctx context.Context) (int, error)
+}
+
 // NewSkillRepository constructs SkillRepository backed by SQL.
 func NewSkillRepository(db *sqlx.DB) SkillRepository {
 	return &skillRepository{db: db}
@@ -25,6 +36,25 @@ func NewSkillRepository(db *sqlx.DB) SkillRepository {
 
 type skillRepository struct {
 	db *sqlx.DB
+}
+
+func (r *skillRepository) Get(ctx context.Context, id uuid.UUID) (models.Skill, error) {
+	var skill models.Skill
+	if err := r.db.GetContext(ctx, &skill, `SELECT id, name, "order" FROM skills WHERE id = $1`, id); err != nil {
+		if err == sql.ErrNoRows {
+			return models.Skill{}, ErrNotFound
+		}
+		return models.Skill{}, err
+	}
+	return skill, nil
+}
+
+func (r *skillRepository) NextOrder(ctx context.Context) (int, error) {
+	var next int
+	if err := r.db.GetContext(ctx, &next, `SELECT COALESCE(MAX("order"), -1) + 1 FROM skills`); err != nil {
+		return 0, err
+	}
+	return next, nil
 }
 
 func (r *skillRepository) List(ctx context.Context, params ListParams) ([]models.Skill, int64, error) {

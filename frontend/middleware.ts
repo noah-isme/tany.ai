@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
+import {
+  appendSetCookieHeaders,
+  getSetCookieHeaders,
+  setAccessTokenCookieOnResponse,
+} from "@/lib/auth-cookies";
 import { ACCESS_TOKEN_COOKIE } from "@/lib/auth";
+import { resolveApiUrl } from "@/lib/env";
 import { verifyAccessToken } from "@/lib/jwt-verify";
 
 const ADMIN_PREFIX = "/admin";
@@ -22,7 +28,7 @@ export async function middleware(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
-  const token = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value ?? "";
+  let token = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value ?? "";
   
   // Debug logging
   if (process.env.NODE_ENV === "development") {
@@ -30,6 +36,19 @@ export async function middleware(request: NextRequest) {
   }
 
   let response: NextResponse;
+  let refreshedCookies: string[] = [];
+  let refreshedAccessToken: string | null = null;
+
+  if (pathname.startsWith(ADMIN_PREFIX) || pathname === "/login") {
+    const refreshed = await refreshNearExpiry(request, token);
+    if (refreshed) {
+      refreshedCookies = refreshed.setCookies;
+      refreshedAccessToken = refreshed.accessToken;
+      if (refreshed.accessToken) {
+        token = refreshed.accessToken;
+      }
+    }
+  }
 
   if (pathname.startsWith(ADMIN_PREFIX)) {
     response = await handleAdminRoute(request, token);
@@ -37,6 +56,13 @@ export async function middleware(request: NextRequest) {
     response = await handleLoginRoute(request, token);
   } else {
     response = NextResponse.next();
+  }
+
+  if (refreshedAccessToken) {
+    setAccessTokenCookieOnResponse(response, refreshedAccessToken);
+  }
+  if (refreshedCookies.length > 0) {
+    appendSetCookieHeaders(response, refreshedCookies);
   }
 
   // Set security headers dengan CSP
@@ -135,4 +161,46 @@ async function handleLoginRoute(request: NextRequest, token: string): Promise<Ne
     return NextResponse.redirect(new URL(ADMIN_PREFIX, request.url));
   }
   return NextResponse.next();
+}
+
+type RefreshResult = {
+  accessToken: string | null;
+  setCookies: string[];
+};
+
+async function refreshNearExpiry(request: NextRequest, token: string): Promise<RefreshResult | null> {
+  const cookie = request.headers.get("cookie");
+  if (!cookie) {
+    return null;
+  }
+
+  if (token) {
+    const payload = await verifyAccessToken(token);
+    const exp = typeof payload?.exp === "number" ? payload.exp : 0;
+    if (exp > Math.floor(Date.now() / 1000) + 60) {
+      return null;
+    }
+  }
+
+  try {
+    const upstream = await fetch(resolveApiUrl("/api/auth/refresh"), {
+      method: "POST",
+      headers: { Accept: "application/json", Cookie: cookie },
+      cache: "no-store",
+    });
+    const setCookies = getSetCookieHeaders(upstream);
+    if (!upstream.ok) {
+      return { accessToken: null, setCookies };
+    }
+
+    const contentType = upstream.headers.get("content-type") ?? "";
+    const payload = contentType.includes("application/json") ? await upstream.json() : null;
+    const accessToken =
+      payload && typeof payload === "object" && "accessToken" in payload && typeof payload.accessToken === "string"
+        ? payload.accessToken
+        : null;
+    return { accessToken, setCookies };
+  } catch {
+    return null;
+  }
 }

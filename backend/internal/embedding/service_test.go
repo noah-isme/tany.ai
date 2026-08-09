@@ -2,6 +2,7 @@ package embedding
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 type memoryRepo struct {
 	embeddings []models.Embedding
 	config     models.EmbeddingConfig
+	configSet  bool
 }
 
 func (m *memoryRepo) Upsert(_ context.Context, embedding models.Embedding) error {
@@ -24,6 +26,11 @@ func (m *memoryRepo) Upsert(_ context.Context, embedding models.Embedding) error
 		}
 	}
 	m.embeddings = append(m.embeddings, embedding)
+	return nil
+}
+
+func (m *memoryRepo) ReplaceAll(_ context.Context, embeddings []models.Embedding) error {
+	m.embeddings = append([]models.Embedding(nil), embeddings...)
 	return nil
 }
 
@@ -78,14 +85,16 @@ func (m *memoryRepo) Similar(_ context.Context, _ []float32, limit int, minScore
 }
 
 func (m *memoryRepo) LoadConfig(context.Context) (models.EmbeddingConfig, error) {
-	if m.config.Weight == 0 {
+	if !m.configSet {
 		m.config.Weight = 0.65
+		m.configSet = true
 	}
 	return m.config, nil
 }
 
 func (m *memoryRepo) SaveConfig(_ context.Context, cfg models.EmbeddingConfig) error {
 	m.config = cfg
+	m.configSet = true
 	return nil
 }
 
@@ -97,6 +106,20 @@ type stubProvider struct {
 func (s *stubProvider) Embed(_ context.Context, _ string) ([]float32, error) {
 	s.calls++
 	return append([]float32(nil), s.vec...), nil
+}
+
+type failingProvider struct {
+	calls  int
+	failAt int
+	vec    []float32
+}
+
+func (p *failingProvider) Embed(_ context.Context, _ string) ([]float32, error) {
+	p.calls++
+	if p.calls == p.failAt {
+		return nil, errors.New("provider unavailable")
+	}
+	return append([]float32(nil), p.vec...), nil
 }
 
 func contains(items []string, target string) bool {
@@ -120,6 +143,15 @@ func TestServiceSetWeightPersists(t *testing.T) {
 	require.NoError(t, err)
 	require.InDelta(t, 0.82, updated, 1e-9)
 	require.InDelta(t, 0.82, repo.config.Weight, 1e-9)
+}
+
+func TestServicePreservesZeroWeightAfterLoadingConfig(t *testing.T) {
+	repo := &memoryRepo{config: models.EmbeddingConfig{Weight: 0}, configSet: true}
+	provider := &stubProvider{vec: []float32{0, 0, 1}}
+
+	svc, err := NewService(context.Background(), repo, provider, Options{Enabled: true, Dimension: 3})
+	require.NoError(t, err)
+	require.InDelta(t, 0, svc.Weight(), 1e-9)
 }
 
 func TestServicePersonalizeCachesResults(t *testing.T) {
@@ -175,4 +207,36 @@ func TestServiceReindexCreatesEmbeddings(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 2, stored)
 	require.False(t, repo.config.LastReindexedAt.IsZero())
+}
+
+func TestServiceReindexKeepsExistingEmbeddingsWhenProviderFails(t *testing.T) {
+	repo := &memoryRepo{}
+	ctx := context.Background()
+	old := models.Embedding{ID: uuid.New(), Kind: "old", Content: "existing"}
+	require.NoError(t, repo.Upsert(ctx, old))
+	provider := &failingProvider{failAt: 2, vec: []float32{0.1, 0.2, 0.3}}
+
+	svc, err := NewService(ctx, repo, provider, Options{Enabled: true, Dimension: 3})
+	require.NoError(t, err)
+
+	base := kb.KnowledgeBase{
+		Profile:  kb.Profile{Name: "Noah", Bio: "Bio"},
+		Services: []kb.Service{{ID: uuid.New().String(), Name: "Consulting", Description: "Diskusi."}},
+	}
+	_, err = svc.Reindex(ctx, base)
+	require.Error(t, err)
+	require.Len(t, repo.embeddings, 1)
+	require.Equal(t, old.ID, repo.embeddings[0].ID)
+}
+
+func TestServiceReindexRejectsProviderDimensionMismatch(t *testing.T) {
+	repo := &memoryRepo{}
+	provider := &stubProvider{vec: []float32{0.1, 0.2}}
+	svc, err := NewService(context.Background(), repo, provider, Options{Enabled: true, Dimension: 3})
+	require.NoError(t, err)
+
+	base := kb.KnowledgeBase{Profile: kb.Profile{Name: "Noah", Bio: "Bio"}}
+	_, err = svc.Reindex(context.Background(), base)
+	require.ErrorContains(t, err, "embedding dimension mismatch")
+	require.Empty(t, repo.embeddings)
 }

@@ -19,6 +19,17 @@ type ServiceRepository interface {
 	Toggle(ctx context.Context, id uuid.UUID, desired *bool) (models.Service, error)
 }
 
+// ServiceLookupRepository is implemented by repositories that can load an
+// existing service before applying an update.
+type ServiceLookupRepository interface {
+	Get(ctx context.Context, id uuid.UUID) (models.Service, error)
+}
+
+// ServiceOrderRepository supplies the next order for a newly created service.
+type ServiceOrderRepository interface {
+	NextOrder(ctx context.Context) (int, error)
+}
+
 // NewServiceRepository constructs SQL-backed service repository.
 func NewServiceRepository(db *sqlx.DB) ServiceRepository {
 	return &serviceRepository{db: db}
@@ -26,6 +37,25 @@ func NewServiceRepository(db *sqlx.DB) ServiceRepository {
 
 type serviceRepository struct {
 	db *sqlx.DB
+}
+
+func (r *serviceRepository) Get(ctx context.Context, id uuid.UUID) (models.Service, error) {
+	var service models.Service
+	if err := r.db.GetContext(ctx, &service, `SELECT id, name, description, price_min, price_max, currency, duration_label, is_active, "order" FROM services WHERE id = $1`, id); err != nil {
+		if err == sql.ErrNoRows {
+			return models.Service{}, ErrNotFound
+		}
+		return models.Service{}, err
+	}
+	return service, nil
+}
+
+func (r *serviceRepository) NextOrder(ctx context.Context) (int, error) {
+	var next int
+	if err := r.db.GetContext(ctx, &next, `SELECT COALESCE(MAX("order"), -1) + 1 FROM services`); err != nil {
+		return 0, err
+	}
+	return next, nil
 }
 
 func (r *serviceRepository) List(ctx context.Context, params ListParams) ([]models.Service, int64, error) {

@@ -18,6 +18,7 @@ import (
 	"github.com/tanydotai/tanyai/backend/internal/models"
 	"github.com/tanydotai/tanyai/backend/internal/repos"
 	"github.com/tanydotai/tanyai/backend/internal/services/kb"
+	"github.com/tanydotai/tanyai/backend/internal/services/prompt"
 )
 
 type stubKnowledge struct {
@@ -107,8 +108,11 @@ func TestHandleChatStoresHistory(t *testing.T) {
 	if payload.Answer != "Jawaban AI" {
 		t.Fatalf("expected provider answer, got %q", payload.Answer)
 	}
-	if payload.Prompt == "" {
-		t.Fatalf("prompt should not be empty")
+	if strings.Contains(res.Body.String(), "prompt") {
+		t.Fatalf("response must not expose the internal prompt: %s", res.Body.String())
+	}
+	if history.records[0].Prompt != "" {
+		t.Fatalf("internal prompt should not be persisted by default")
 	}
 	if payload.Model != "mock-model" {
 		t.Fatalf("expected model to be propagated")
@@ -199,7 +203,28 @@ func TestHandleChatAppendsPersonalization(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if !strings.Contains(payload.Prompt, "Instruksi personalisasi") {
-		t.Fatalf("expected personalization instructions in prompt")
+	if strings.Contains(res.Body.String(), "Instruksi personalisasi") {
+		t.Fatalf("response must not expose personalization prompt content")
+	}
+	if history.records[0].Prompt != "" || history.records[0].PromptHash == "" {
+		t.Fatalf("expected prompt content to be omitted while retaining its hash")
+	}
+}
+
+func TestHandleChatRejectsOversizedUnicodeQuestion(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	knowledge := &stubKnowledge{base: kb.KnowledgeBase{Profile: kb.Profile{Name: "Tanya"}}}
+	handler := NewChatHandler(knowledge, nil, "mock-model", &stubProvider{response: "ok"}, "mock", nil, nil)
+	engine := gin.New()
+	engine.POST("/chat", handler.HandleChat)
+
+	question := strings.Repeat("界", prompt.MaxQuestionRunes+1)
+	req := httptest.NewRequest(http.MethodPost, "/chat", bytes.NewBufferString(`{"question":"`+question+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	engine.ServeHTTP(res, req)
+
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected oversized question to be rejected, got %d", res.Code)
 	}
 }

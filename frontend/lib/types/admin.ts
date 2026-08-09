@@ -100,6 +100,7 @@ export type AnalyticsSummary = {
   avgResponseTime: number;
   successRate: number;
   uniqueUsers: number;
+  uniqueSessions?: number;
   conversions: number;
   providerBreakdown: Record<string, AnalyticsProviderSnapshot>;
   daily: AnalyticsDailyPoint[];

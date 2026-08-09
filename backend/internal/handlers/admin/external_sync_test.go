@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/tanydotai/tanyai/backend/internal/jobs"
 	"github.com/tanydotai/tanyai/backend/internal/models"
 	"github.com/tanydotai/tanyai/backend/internal/repos"
 	"github.com/tanydotai/tanyai/backend/internal/services/ingest"
@@ -199,6 +200,135 @@ func TestExternalSourceHandlerSync(t *testing.T) {
 	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &payload))
 	require.Equal(t, float64(1), payload.Data["itemsUpserted"])
 	require.Equal(t, "sync completed", payload.Data["message"])
+}
+
+func TestExternalSourceHandlerSyncPreservesHiddenItem(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	srcID := uuid.New()
+	itemID := uuid.Nil
+	stored := models.ExternalItem{}
+	repo := &stubSourceRepo{
+		getFn: func(context.Context, uuid.UUID) (models.ExternalSource, error) {
+			return models.ExternalSource{
+				ID:         srcID,
+				Name:       "noahis.me",
+				BaseURL:    "https://noahis.me",
+				SourceType: "auto",
+				Enabled:    true,
+			}, nil
+		},
+	}
+	itemRepo := &stubItemRepo{
+		upsertFn: func(_ context.Context, items []models.ExternalItem) error {
+			incoming := items[0]
+			if itemID != uuid.Nil {
+				incoming.ID = itemID
+				incoming.Visible = stored.Visible
+			} else {
+				itemID = uuid.New()
+				incoming.ID = itemID
+			}
+			stored = incoming
+			return nil
+		},
+		visibilityFn: func(_ context.Context, id uuid.UUID, visible bool) (repos.ExternalItemWithSource, error) {
+			require.Equal(t, itemID, id)
+			stored.Visible = visible
+			return repos.ExternalItemWithSource{ExternalItem: stored}, nil
+		},
+	}
+	item := models.ExternalItem{SourceID: srcID, Kind: "post", Title: "Hello", URL: "https://noahis.me/post", Visible: true}
+	itemRepoCall := 0
+	ingestSvc := &stubIngestService{
+		syncFn: func(context.Context, ingest.Source) (ingest.Result, error) {
+			itemRepoCall++
+			return ingest.Result{Items: []models.ExternalItem{item}, FetchedAt: time.Now()}, nil
+		},
+	}
+
+	handler := NewExternalSourceHandler(repo, itemRepo, ingestSvc, nil)
+	engine := gin.New()
+	engine.POST("/sources/:id/sync", handler.Sync)
+
+	request := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/sources/"+srcID.String()+"/sync", nil)
+		res := httptest.NewRecorder()
+		engine.ServeHTTP(res, req)
+		return res
+	}
+
+	first := request()
+	require.Equal(t, http.StatusOK, first.Code)
+	require.True(t, stored.Visible)
+
+	_, err := itemRepo.SetVisibility(context.Background(), itemID, false)
+	require.NoError(t, err)
+	require.False(t, stored.Visible)
+
+	second := request()
+	require.Equal(t, http.StatusOK, second.Code)
+	require.Equal(t, 2, itemRepoCall)
+	require.False(t, stored.Visible)
+}
+
+func TestExternalSourceHandlerQueuesSyncAndRejectsConcurrentJob(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	srcID := uuid.New()
+	repo := &stubSourceRepo{
+		getFn: func(context.Context, uuid.UUID) (models.ExternalSource, error) {
+			return models.ExternalSource{ID: srcID, Name: "noahis.me", BaseURL: "https://noahis.me", Enabled: true}, nil
+		},
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	startedOnce := make(chan struct{})
+	ingestSvc := &stubIngestService{
+		syncFn: func(context.Context, ingest.Source) (ingest.Result, error) {
+			select {
+			case <-startedOnce:
+			default:
+				close(startedOnce)
+				close(started)
+			}
+			<-release
+			return ingest.Result{FetchedAt: time.Now()}, nil
+		},
+	}
+	manager := jobs.NewManager()
+	t.Cleanup(manager.Close)
+	handler := NewExternalSourceHandler(repo, &stubItemRepo{}, ingestSvc, nil, manager)
+	engine := gin.New()
+	engine.POST("/sources/:id/sync", handler.Sync)
+
+	request := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/sources/"+srcID.String()+"/sync", nil)
+		res := httptest.NewRecorder()
+		engine.ServeHTTP(res, req)
+		return res
+	}
+
+	first := request()
+	require.Equal(t, http.StatusAccepted, first.Code)
+	var firstPayload struct {
+		Data struct {
+			JobID string `json:"jobId"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &firstPayload))
+	require.NotEmpty(t, firstPayload.Data.JobID)
+	<-started
+
+	second := request()
+	require.Equal(t, http.StatusConflict, second.Code)
+
+	close(release)
+	jobID, err := uuid.Parse(firstPayload.Data.JobID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		job, ok := manager.Get(jobID)
+		return ok && job.Status == jobs.StatusSucceeded
+	}, time.Second, time.Millisecond)
 }
 
 func TestExternalItemHandlerList(t *testing.T) {

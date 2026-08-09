@@ -47,7 +47,18 @@ func (h *ProjectHandler) Create(c *gin.Context) {
 		return
 	}
 
-	model := req.ToModel(uuid.Nil, models.Project{})
+	base := models.Project{}
+	if req.Order == nil {
+		if orderRepo, ok := h.repo.(repos.ProjectOrderRepository); ok {
+			nextOrder, err := orderRepo.NextOrder(c.Request.Context())
+			if err != nil {
+				handleRepoError(c, err)
+				return
+			}
+			base.Order = nextOrder
+		}
+	}
+	model := req.ToModel(uuid.Nil, base)
 	created, err := h.repo.Create(c.Request.Context(), model)
 	if err != nil {
 		handleRepoError(c, err)
@@ -75,7 +86,15 @@ func (h *ProjectHandler) Update(c *gin.Context) {
 		return
 	}
 
-	model := req.ToModel(id, models.Project{ID: id})
+	existing := models.Project{ID: id}
+	if lookup, ok := h.repo.(repos.ProjectLookupRepository); ok {
+		existing, err = lookup.Get(c.Request.Context(), id)
+		if err != nil {
+			handleRepoError(c, err)
+			return
+		}
+	}
+	model := req.ToModel(id, existing)
 	updated, err := h.repo.Update(c.Request.Context(), model)
 	if err != nil {
 		handleRepoError(c, err)
@@ -148,7 +167,7 @@ func (h *ProjectHandler) Feature(c *gin.Context) {
 		return
 	}
 
-	project, err := h.repo.SetFeatured(c.Request.Context(), id, req.IsFeatured)
+	project, err := h.repo.SetFeatured(c.Request.Context(), id, *req.IsFeatured)
 	if err != nil {
 		handleRepoError(c, err)
 		return

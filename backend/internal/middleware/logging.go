@@ -19,6 +19,7 @@ func JSONLogger(route string) gin.HandlerFunc {
 		}
 
 		slog.Info("request",
+			"request_id", c.GetString("request_id"),
 			"route", route,
 			"status", c.Writer.Status(),
 			"method", c.Request.Method,

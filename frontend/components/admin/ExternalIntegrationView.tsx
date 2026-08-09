@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { clsx } from "clsx";
 
+import type { BackgroundJob } from "@/lib/admin-api";
 import type { ActionResult } from "@/lib/action-result";
 import type { ExternalItem, ExternalSource } from "@/lib/types/admin";
 
@@ -15,7 +16,7 @@ type Status = { type: "success" | "error"; message: string } | null;
 type ExternalIntegrationViewProps = {
   initialSources: ExternalSource[];
   initialItems: ExternalItem[];
-  syncSource: (id: string) => Promise<ActionResult<{ itemsUpserted: number; message?: string }>>;
+  syncSource: (id: string) => Promise<ActionResult<BackgroundJob>>;
   toggleItem: (params: { id: string; visible: boolean }) => Promise<ActionResult<ExternalItem>>;
 };
 
@@ -31,7 +32,7 @@ export function ExternalIntegrationView({
   toggleItem,
 }: ExternalIntegrationViewProps) {
   const router = useRouter();
-  const [sources, setSources] = useState(initialSources);
+  const [sources] = useState(initialSources);
   const [items, setItems] = useState(initialItems);
   const [status, setStatus] = useState<Status>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -51,20 +52,8 @@ export function ExternalIntegrationView({
         setStatus({
           type: "success",
           message:
-            result.data.message ??
-            `Sinkronisasi selesai. ${result.data.itemsUpserted} item diperbarui.`,
+            `Sinkronisasi dijadwalkan (job ${result.data.jobId}).`,
         });
-        setSources((prev) =>
-          prev.map((item) =>
-            item.id === source.id
-              ? {
-                  ...item,
-                  lastSyncedAt: new Date().toISOString(),
-                  lastModified: item.lastModified,
-                }
-              : item,
-          ),
-        );
         router.refresh();
       } else {
         setStatus({ type: "error", message: result.error });

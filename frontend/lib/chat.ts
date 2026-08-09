@@ -13,12 +13,10 @@ export type ChatApiResponse = {
   chatId: string;
   answer: string;
   model: string;
-  prompt: string;
 };
 
 export type AssistantReply = {
   chatId: string;
-  prompt: string;
   model: string;
   message: ChatMessage;
 };
@@ -67,7 +65,6 @@ export async function askAssistant(
 
     return {
       chatId: response.chatId,
-      prompt: response.prompt,
       model: response.model,
       message: createAssistantReplyFromText(response.answer),
     };
@@ -89,7 +86,6 @@ export async function askAssistant(
 
   return {
     chatId: data.chatId,
-    prompt: data.prompt,
     model: data.model,
     message: createAssistantReplyFromText(data.answer),
   };

@@ -27,6 +27,7 @@ type AnalyticsSummary struct {
 	AvgResponseTimeMS float64   `db:"avg_response_time" json:"avgResponseTime"`
 	SuccessRate       float64   `db:"success_rate" json:"successRate"`
 	UniqueUsers       int       `db:"unique_users" json:"uniqueUsers"`
+	UniqueSessions    int       `db:"unique_sessions" json:"uniqueSessions"`
 	Conversions       int       `db:"conversions" json:"conversions"`
 	ProviderBreakdown JSONB     `db:"provider_breakdown" json:"providerBreakdown"`
 	CreatedAt         time.Time `db:"created_at" json:"createdAt"`

@@ -32,7 +32,7 @@ describe("LoginForm", () => {
     render(<LoginForm />);
 
     await userEvent.type(screen.getByLabelText(/email/i), "admin@example.com");
-    await userEvent.type(screen.getByLabelText(/password/i), "Password123!");
+    await userEvent.type(screen.getByLabelText(/password/i), "test-password-123");
     await userEvent.click(screen.getByRole("button", { name: /masuk/i }));
 
     await waitFor(() => {

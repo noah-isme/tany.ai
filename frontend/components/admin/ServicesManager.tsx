@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -57,31 +57,31 @@ export function ServicesManager({
   const [editor, setEditor] = useState<{ mode: "create" | "edit"; service?: Service } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [pendingId, setPendingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setServices(initialServices);
-  }, [initialServices]);
+  const [isReordering, setIsReordering] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor));
   const items = useMemo(() => services.map((service) => service.id), [services]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) {
+    if (isPending || isReordering || !over || active.id === over.id) {
       return;
     }
-    setServices((prev) => {
-      const oldIndex = prev.findIndex((item) => item.id === active.id);
-      const newIndex = prev.findIndex((item) => item.id === over.id);
-      const reordered = arrayMove(prev, oldIndex, newIndex);
-      startTransition(async () => {
-        const payload = reordered.map((service, index) => ({ id: service.id, order: index }));
-        const result = await reorderService({ items: payload });
-        if (!result.success) {
-          setStatus({ type: "error", message: result.error });
-        }
-      });
-      return reordered;
+    const oldIndex = services.findIndex((item) => item.id === active.id);
+    const newIndex = services.findIndex((item) => item.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    const previous = services;
+    const reordered = arrayMove(previous, oldIndex, newIndex);
+    setServices(reordered);
+    setIsReordering(true);
+    startTransition(async () => {
+      const payload = reordered.map((service, index) => ({ id: service.id, order: index }));
+      const result = await reorderService({ items: payload });
+      if (!result.success) {
+        setServices(previous);
+        setStatus({ type: "error", message: result.error });
+      }
+      setIsReordering(false);
     });
   };
 
@@ -192,7 +192,7 @@ export function ServicesManager({
                     onEdit={() => setEditor({ mode: "edit", service })}
                     onDelete={() => handleDelete(service.id)}
                     onToggle={() => handleToggle(service)}
-                    disabled={isPending && pendingId !== service.id}
+                    disabled={isPending || isReordering}
                     isPending={isPending && pendingId === service.id}
                   />
                 ))}

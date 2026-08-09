@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -58,31 +58,31 @@ export function ProjectsManager({
   const [editor, setEditor] = useState<{ mode: "create" | "edit"; project?: Project } | null>(null);
   const [isPending, startTransition] = useTransition();
   const [pendingId, setPendingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setProjects(initialProjects);
-  }, [initialProjects]);
+  const [isReordering, setIsReordering] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor));
   const items = useMemo(() => projects.map((project) => project.id), [projects]);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) {
+    if (isPending || isReordering || !over || active.id === over.id) {
       return;
     }
-    setProjects((prev) => {
-      const oldIndex = prev.findIndex((item) => item.id === active.id);
-      const newIndex = prev.findIndex((item) => item.id === over.id);
-      const reordered = arrayMove(prev, oldIndex, newIndex);
-      startTransition(async () => {
-        const payload = reordered.map((project, index) => ({ id: project.id, order: index }));
-        const result = await reorderProject({ items: payload });
-        if (!result.success) {
-          setStatus({ type: "error", message: result.error });
-        }
-      });
-      return reordered;
+    const oldIndex = projects.findIndex((item) => item.id === active.id);
+    const newIndex = projects.findIndex((item) => item.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    const previous = projects;
+    const reordered = arrayMove(previous, oldIndex, newIndex);
+    setProjects(reordered);
+    setIsReordering(true);
+    startTransition(async () => {
+      const payload = reordered.map((project, index) => ({ id: project.id, order: index }));
+      const result = await reorderProject({ items: payload });
+      if (!result.success) {
+        setProjects(previous);
+        setStatus({ type: "error", message: result.error });
+      }
+      setIsReordering(false);
     });
   };
 
@@ -193,7 +193,7 @@ export function ProjectsManager({
                     onEdit={() => setEditor({ mode: "edit", project })}
                     onDelete={() => handleDelete(project.id)}
                     onFeature={(state) => handleFeature(project, state)}
-                    disabled={isPending && pendingId !== project.id}
+                    disabled={isPending || isReordering}
                     isPending={isPending && pendingId === project.id}
                   />
                 ))}

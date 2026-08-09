@@ -81,8 +81,15 @@ flowchart LR
 6. **Frontend** memuat knowledge base saat rendering awal dan memperbarui snippet chat secara real-time sehingga perubahan admin langsung terlihat di halaman utama.【F:frontend/app/page.tsx†L4-L34】【F:frontend/components/chat/ChatWindow.tsx†L69-L96】
 
 ## Cache & Invalidasi
-- TTL cache knowledge base dikonfigurasi via `KB_CACHE_TTL_SECONDS` dengan default 60 detik; invalidasi manual dipanggil setiap operasi CRUD admin.【F:backend/internal/services/kb/aggregator.go†L21-L68】【F:backend/internal/handlers/admin/projects.go†L48-L129】
+- TTL cache knowledge base dikonfigurasi via `KB_CACHE_TTL_SECONDS` dengan default 60 detik. Satu instance hanya menjalankan satu refresh database pada satu waktu (single-flight), sehingga burst request tidak menggandakan query.【F:backend/internal/services/kb/aggregator.go†L19-L145】
+- Invalidasi CRUD memperbarui tabel `knowledge_base_cache_version` di PostgreSQL. Instance lain memeriksa versi tersebut secara berkala dan membuang cache lokal, sehingga perubahan admin tidak terjebak di cache instance yang berbeda. Migrasi tabel ini wajib dijalankan sebelum deployment multi-instance.【F:backend/internal/services/kb/aggregator.go†L146-L224】【F:backend/migrations/202608090001_add_kb_cache_version.up.sql†L1-L15】
+- Jika invalidasi terdistribusi gagal sementara, instance yang melakukan write tetap menghapus cache lokal; error dicatat untuk pemantauan dan pemeriksaan versi akan mencoba lagi.
 - Header `ETag` dan `X-Cache` membantu klien mengetahui status cache (HIT/MISS).【F:backend/internal/handlers/chat_handler.go†L90-L118】
+
+## Operasi Latar Belakang
+- Reindex embedding dan external sync dikirim ke coordinator job backend. Endpoint mengembalikan `202 Accepted` beserta `jobId`; status dibaca melalui `GET /api/admin/jobs/{id}`.【F:backend/internal/embedding/handler.go†L48-L81】【F:backend/internal/handlers/admin/external_sync.go†L89-L113】【F:backend/internal/jobs/handler.go†L18-L40】
+- Hanya satu reindex atau sync yang boleh berjalan pada satu waktu per instance. Deployments yang menjalankan beberapa instance harus mengarahkan operasi admin ke instance yang sama atau menambahkan coordinator terdistribusi sebelum memperluas worker.
+- Reindex menulis ke staging dan menukar set embedding secara atomik setelah seluruh provider call berhasil. Kegagalan tidak menghapus indeks aktif.【F:backend/internal/embedding/repository.go†L84-L143】
 
 ## Observability & Monitoring
 - Log HTTP terstruktur (`method`, `path`, `status`, `latency_ms`, `ip`) tersedia di setiap request.【F:backend/internal/middleware/logger.go†L1-L23】
@@ -99,4 +106,3 @@ flowchart LR
 - `services`: layanan dengan rentang harga, status aktif, dan urutan tampil.【F:backend/migrations/0003_init_services.sql†L1-L12】
 - `projects`: portofolio dengan kategori, featured flag, dan tech stack array.【F:backend/migrations/0004_init_projects.sql†L1-L14】
 - `chat_history`: rekaman percakapan (prompt hash, panjang, respons, latency).【F:backend/migrations/0009_init_chat_history.sql†L1-L15】
-

@@ -58,6 +58,13 @@ func (h *ServiceHandler) Create(c *gin.Context) {
 	}
 	if req.Order != nil {
 		base.Order = *req.Order
+	} else if orderRepo, ok := h.repo.(repos.ServiceOrderRepository); ok {
+		nextOrder, err := orderRepo.NextOrder(c.Request.Context())
+		if err != nil {
+			handleRepoError(c, err)
+			return
+		}
+		base.Order = nextOrder
 	}
 
 	model := req.ToModel(uuid.Nil, base)
@@ -94,6 +101,13 @@ func (h *ServiceHandler) Update(c *gin.Context) {
 	}
 
 	base := models.Service{ID: id, IsActive: true}
+	if lookup, ok := h.repo.(repos.ServiceLookupRepository); ok {
+		base, err = lookup.Get(c.Request.Context(), id)
+		if err != nil {
+			handleRepoError(c, err)
+			return
+		}
+	}
 	model := req.ToModel(id, base)
 	updated, err := h.repo.Update(c.Request.Context(), model)
 	if err != nil {

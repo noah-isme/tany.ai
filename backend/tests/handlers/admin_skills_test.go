@@ -73,6 +73,54 @@ func TestAdminSkillsUpdateNotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+func TestAdminSkillsReorderAcceptsZeroOrder(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	id := uuid.New()
+	repo := &skillRepoStub{}
+	router := setupSkillsRouter(repo)
+
+	body, _ := json.Marshal([]map[string]interface{}{{"id": id.String(), "order": 0}})
+	req := httptest.NewRequest(http.MethodPatch, "/api/admin/skills/reorder", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	require.Len(t, repo.capturedReorder, 1)
+	require.Equal(t, 0, repo.capturedReorder[0].Order)
+}
+
+func TestAdminSkillsUpdatePreservesOrderWhenOmitted(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	id := uuid.New()
+	repo := &skillRepoStub{lookupResult: models.Skill{ID: id, Name: "Old", Order: 7}}
+	router := setupSkillsRouter(repo)
+
+	body, _ := json.Marshal(map[string]string{"name": "Updated"})
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/skills/"+id.String(), bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 7, repo.capturedUpdate.Order)
+}
+
+func TestAdminSkillsCreateAssignsNextOrder(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	repo := &skillRepoStub{nextOrder: 4}
+	router := setupSkillsRouter(repo)
+
+	body, _ := json.Marshal(map[string]string{"name": "New skill"})
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/skills", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, 4, repo.capturedCreate.Order)
+}
+
 func setupSkillsRouter(repo repos.SkillRepository) *gin.Engine {
 	handler := admin.NewSkillHandler(repo, func() {})
 	router := gin.New()
@@ -94,6 +142,10 @@ type skillRepoStub struct {
 	createErr       error
 	updateResult    models.Skill
 	updateErr       error
+	lookupResult    models.Skill
+	lookupErr       error
+	nextOrder       int
+	nextOrderErr    error
 	deleteErr       error
 	reorderErr      error
 	capturedCreate  models.Skill
@@ -126,6 +178,20 @@ func (s *skillRepoStub) Update(ctx context.Context, skill models.Skill) (models.
 		return skill, nil
 	}
 	return s.updateResult, nil
+}
+
+func (s *skillRepoStub) Get(ctx context.Context, id uuid.UUID) (models.Skill, error) {
+	if s.lookupErr != nil {
+		return models.Skill{}, s.lookupErr
+	}
+	if s.lookupResult.ID == uuid.Nil {
+		return models.Skill{ID: id, Order: 7}, nil
+	}
+	return s.lookupResult, nil
+}
+
+func (s *skillRepoStub) NextOrder(ctx context.Context) (int, error) {
+	return s.nextOrder, s.nextOrderErr
 }
 
 func (s *skillRepoStub) Delete(ctx context.Context, id uuid.UUID) error {

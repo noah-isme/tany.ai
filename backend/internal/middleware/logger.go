@@ -19,6 +19,7 @@ func RequestLogger() gin.HandlerFunc {
 		}
 
 		slog.Info("request",
+			"request_id", c.GetString("request_id"),
 			"method", c.Request.Method,
 			"path", path,
 			"status", c.Writer.Status(),

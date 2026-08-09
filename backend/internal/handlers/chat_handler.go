@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -54,12 +55,13 @@ type ChatRequest struct {
 	ChatID   string `json:"chatId"`
 }
 
+const maxChatBodyBytes int64 = 64 << 10
+
 // ChatResponse contains the assistant reply and metadata returned to clients.
 type ChatResponse struct {
 	ChatID string `json:"chatId"`
 	Answer string `json:"answer"`
 	Model  string `json:"model"`
-	Prompt string `json:"prompt"`
 }
 
 // NewChatHandler constructs a ChatHandler with the provided dependencies.
@@ -77,9 +79,19 @@ func NewChatHandler(knowledge KnowledgeService, history repos.ChatHistoryReposit
 
 // HandleChat processes the chat question and stores the interaction history.
 func (h *ChatHandler) HandleChat(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxChatBodyBytes)
 	var payload ChatRequest
 	if err := c.ShouldBindJSON(&payload); err != nil {
+		httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "invalid chat request", nil)
+		return
+	}
+	payload.Question = strings.TrimSpace(payload.Question)
+	if payload.Question == "" {
 		httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "question field is required", nil)
+		return
+	}
+	if utf8.RuneCountInString(payload.Question) > prompt.MaxQuestionRunes {
+		httpapi.RespondError(c, http.StatusBadRequest, httpapi.ErrorCodeValidation, "question is too long", nil)
 		return
 	}
 
@@ -144,10 +156,12 @@ func (h *ChatHandler) HandleChat(c *gin.Context) {
 	latency := time.Since(started)
 
 	record := models.ChatHistory{
-		ChatID:       chatID,
-		UserInput:    payload.Question,
-		Model:        h.modelName,
-		Prompt:       promptText,
+		ChatID:    chatID,
+		UserInput: payload.Question,
+		Model:     h.modelName,
+		// The assembled prompt contains private knowledge-base context. Keep its
+		// hash and size for diagnostics, but do not persist the content by default.
+		Prompt:       "",
 		PromptHash:   hex.EncodeToString(promptHash[:]),
 		PromptLength: promptLength,
 		ResponseText: answer,
@@ -194,7 +208,6 @@ func (h *ChatHandler) HandleChat(c *gin.Context) {
 		ChatID: chatID.String(),
 		Answer: answer,
 		Model:  h.modelName,
-		Prompt: promptText,
 	}
 
 	c.JSON(http.StatusOK, response)

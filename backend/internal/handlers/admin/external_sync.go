@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tanydotai/tanyai/backend/internal/dto"
 	"github.com/tanydotai/tanyai/backend/internal/httpapi"
+	"github.com/tanydotai/tanyai/backend/internal/jobs"
 	"github.com/tanydotai/tanyai/backend/internal/models"
 	"github.com/tanydotai/tanyai/backend/internal/repos"
 	"github.com/tanydotai/tanyai/backend/internal/services/ingest"
@@ -27,11 +29,16 @@ type ExternalSourceHandler struct {
 	items      repos.ExternalItemRepository
 	ingest     IngestService
 	invalidate func()
+	jobs       *jobs.Manager
 }
 
 // NewExternalSourceHandler constructs a handler.
-func NewExternalSourceHandler(sources repos.ExternalSourceRepository, items repos.ExternalItemRepository, svc IngestService, invalidate func()) *ExternalSourceHandler {
-	return &ExternalSourceHandler{sources: sources, items: items, ingest: svc, invalidate: invalidate}
+func NewExternalSourceHandler(sources repos.ExternalSourceRepository, items repos.ExternalItemRepository, svc IngestService, invalidate func(), managers ...*jobs.Manager) *ExternalSourceHandler {
+	var manager *jobs.Manager
+	if len(managers) > 0 {
+		manager = managers[0]
+	}
+	return &ExternalSourceHandler{sources: sources, items: items, ingest: svc, invalidate: invalidate, jobs: manager}
 }
 
 // List returns configured external sources.
@@ -83,41 +90,74 @@ func (h *ExternalSourceHandler) Sync(c *gin.Context) {
 		LastModified: source.LastModified,
 	}
 
-	result, err := h.ingest.Sync(c.Request.Context(), ingestSource)
+	if h.jobs != nil {
+		job, err := h.jobs.Submit(jobs.KindExternalSync, func(ctx context.Context) (any, error) {
+			return h.performSync(ctx, ingestSource)
+		})
+		if err != nil {
+			if errors.Is(err, jobs.ErrActive) {
+				httpapi.RespondError(c, http.StatusConflict, httpapi.ErrorCodeConflict, "another sync or reindex is already running", nil)
+				return
+			}
+			httpapi.RespondError(c, http.StatusInternalServerError, httpapi.ErrorCodeInternal, "failed to queue sync", nil)
+			return
+		}
+		httpapi.RespondData(c, http.StatusAccepted, gin.H{
+			"jobId":  job.ID,
+			"type":   job.Kind,
+			"status": job.Status,
+		})
+		return
+	}
+
+	outcome, err := h.performSync(c.Request.Context(), ingestSource)
 	if err != nil {
-		if errors.Is(err, ingest.ErrNotModified) {
-			httpapi.RespondData(c, http.StatusOK, gin.H{
-				"message":       "no changes",
-				"itemsUpserted": 0,
-			})
+		if errors.Is(err, repos.ErrNotFound) {
+			handleRepoError(c, err)
 			return
 		}
 		httpapi.RespondError(c, http.StatusBadGateway, httpapi.ErrorCodeExternal, "failed to sync source", nil)
 		return
 	}
+	httpapi.RespondData(c, http.StatusOK, outcome)
+}
+
+type syncOutcome struct {
+	Message       string     `json:"message"`
+	ItemsUpserted int        `json:"itemsUpserted"`
+	ETag          *string    `json:"etag,omitempty"`
+	LastModified  *time.Time `json:"lastModified,omitempty"`
+}
+
+func (h *ExternalSourceHandler) performSync(ctx context.Context, source ingest.Source) (syncOutcome, error) {
+	result, err := h.ingest.Sync(ctx, source)
+	if err != nil {
+		if errors.Is(err, ingest.ErrNotModified) {
+			return syncOutcome{Message: "no changes"}, nil
+		}
+		return syncOutcome{}, err
+	}
 
 	if len(result.Items) > 0 {
-		if err := h.items.Upsert(c.Request.Context(), result.Items); err != nil {
-			handleRepoError(c, err)
-			return
+		if err := h.items.Upsert(ctx, result.Items); err != nil {
+			return syncOutcome{}, err
 		}
 	}
 
-	if err := h.sources.UpdateSyncState(c.Request.Context(), source.ID, result.ETag, result.LastModified, result.FetchedAt); err != nil {
-		handleRepoError(c, err)
-		return
+	if err := h.sources.UpdateSyncState(ctx, source.ID, result.ETag, result.LastModified, result.FetchedAt); err != nil {
+		return syncOutcome{}, err
 	}
 
 	if h.invalidate != nil {
 		h.invalidate()
 	}
 
-	httpapi.RespondData(c, http.StatusOK, gin.H{
-		"message":       "sync completed",
-		"itemsUpserted": len(result.Items),
-		"etag":          result.ETag,
-		"lastModified":  result.LastModified,
-	})
+	return syncOutcome{
+		Message:       "sync completed",
+		ItemsUpserted: len(result.Items),
+		ETag:          result.ETag,
+		LastModified:  result.LastModified,
+	}, nil
 }
 
 func parseBaseURL(raw string) (*url.URL, error) {

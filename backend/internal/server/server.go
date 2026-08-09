@@ -19,6 +19,7 @@ import (
 	"github.com/tanydotai/tanyai/backend/internal/handlers"
 	adminhandlers "github.com/tanydotai/tanyai/backend/internal/handlers/admin"
 	authhandlers "github.com/tanydotai/tanyai/backend/internal/handlers/auth"
+	"github.com/tanydotai/tanyai/backend/internal/jobs"
 	"github.com/tanydotai/tanyai/backend/internal/middleware"
 	"github.com/tanydotai/tanyai/backend/internal/models"
 	"github.com/tanydotai/tanyai/backend/internal/repos"
@@ -33,12 +34,20 @@ const defaultPort = "8080"
 type Server struct {
 	engine     *gin.Engine
 	httpServer *http.Server
+	jobs       *jobs.Manager
+	analytics  *analytics.Service
 }
 
 // New constructs an HTTP server with all routes and middleware registered.
 func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	engine := gin.New()
-	engine.Use(middleware.RequestLogger(), middleware.RecoverWithLog(), middleware.SecurityHeaders(), middleware.CORS())
+	// The application is normally reached through an edge proxy, but its CIDRs
+	// are deployment-specific. Do not trust client-supplied forwarded IP headers
+	// until those CIDRs are explicitly configured at the edge/application.
+	if err := engine.SetTrustedProxies(nil); err != nil {
+		return nil, err
+	}
+	engine.Use(middleware.RequestID(), middleware.RequestLogger(), middleware.RecoverWithLog(), middleware.SecurityHeaders(), middleware.CORS())
 
 	aggregator := kb.NewAggregator(database, cfg.KnowledgeCacheTTL)
 	analyticsRepo := analytics.NewRepository(database)
@@ -59,7 +68,13 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	embeddingHandler := embedding.NewHandler(personalizer, aggregator, aggregator.Invalidate)
+	jobManager := jobs.NewManager()
+	invalidateKnowledge := func() {
+		if err := aggregator.InvalidateContext(context.Background()); err != nil {
+			log.Printf("[kb] distributed cache invalidation failed: %v", err)
+		}
+	}
+	embeddingHandler := embedding.NewHandler(personalizer, aggregator, invalidateKnowledge, jobManager)
 
 	chatHandler := handlers.NewChatHandler(aggregator, chatHistoryRepo, cfg.ChatModel, provider, cfg.AIProvider, analyticsService, personalizer)
 	healthHandler := handlers.NewHealthHandler(database)
@@ -104,12 +119,13 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	servicesRepo := repos.NewServiceRepository(database)
 	projectsRepo := repos.NewProjectRepository(database)
 
-	profileHandler := adminhandlers.NewProfileHandler(profileRepo, aggregator.Invalidate)
-	skillHandler := adminhandlers.NewSkillHandler(skillsRepo, aggregator.Invalidate)
-	serviceHandler := adminhandlers.NewServiceHandler(servicesRepo, aggregator.Invalidate)
-	projectHandler := adminhandlers.NewProjectHandler(projectsRepo, aggregator.Invalidate)
-	externalSourceHandler := adminhandlers.NewExternalSourceHandler(externalSourceRepo, externalItemRepo, ingestService, aggregator.Invalidate)
-	externalItemHandler := adminhandlers.NewExternalItemHandler(externalItemRepo, aggregator.Invalidate)
+	profileHandler := adminhandlers.NewProfileHandler(profileRepo, invalidateKnowledge)
+	skillHandler := adminhandlers.NewSkillHandler(skillsRepo, invalidateKnowledge)
+	serviceHandler := adminhandlers.NewServiceHandler(servicesRepo, invalidateKnowledge)
+	projectHandler := adminhandlers.NewProjectHandler(projectsRepo, invalidateKnowledge)
+	externalSourceHandler := adminhandlers.NewExternalSourceHandler(externalSourceRepo, externalItemRepo, ingestService, invalidateKnowledge, jobManager)
+	externalItemHandler := adminhandlers.NewExternalItemHandler(externalItemRepo, invalidateKnowledge)
+	jobHandler := jobs.NewHandler(jobManager)
 
 	objectStore, err := storage.New(cfg.Storage)
 	if err != nil {
@@ -194,6 +210,7 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 			personalization.POST("/reset", embeddingHandler.Reset)
 			personalization.PATCH("/weight", embeddingHandler.UpdateWeight)
 		}
+		adminGroup.GET("/jobs/:id", jobHandler.Get)
 
 		adminGroup.POST("/uploads", middleware.RateLimitByIP(uploadLimiter), uploadsHandler.Create)
 	}
@@ -209,11 +226,18 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	return &Server{
 		engine:     engine,
 		httpServer: httpSrv,
+		jobs:       jobManager,
+		analytics:  analyticsService,
 	}, nil
 }
 
 // Run starts the HTTP server and blocks until shutdown is requested via context.
 func (s *Server) Run(ctx context.Context) error {
+	cleanupCtx, stopCleanup := context.WithCancel(ctx)
+	defer stopCleanup()
+	if s.analytics != nil {
+		s.analytics.StartRetentionCleanup(cleanupCtx, 24*time.Hour)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -225,6 +249,9 @@ func (s *Server) Run(ctx context.Context) error {
 
 	select {
 	case <-ctx.Done():
+		if s.jobs != nil {
+			s.jobs.Close()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.httpServer.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -275,7 +302,7 @@ func resolveEmbeddingProvider(cfg config.Config) embedding.Provider {
 			log.Println("[warn] OPENAI_API_KEY missing, personalization provider disabled")
 			return nil
 		}
-		return ai.NewOpenAIEmbedding(key, cfg.EmbeddingModel)
+		return ai.NewOpenAIEmbedding(key, cfg.EmbeddingModel, cfg.EmbeddingDimension)
 	default:
 		log.Printf("[warn] unsupported EMBEDDING_PROVIDER=%s, disabling personalization", cfg.EmbeddingProvider)
 		return nil

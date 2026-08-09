@@ -65,7 +65,6 @@ ON CONFLICT (source_id, LOWER(url)) DO UPDATE SET
     content = EXCLUDED.content,
     metadata = EXCLUDED.metadata,
     published_at = EXCLUDED.published_at,
-    visible = EXCLUDED.visible,
     updated_at = NOW()`
 
 	for _, item := range items {

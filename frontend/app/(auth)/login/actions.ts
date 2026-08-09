@@ -2,6 +2,7 @@
 
 import { loginRequest } from "@/lib/auth-api";
 import { ApiError, isApiError } from "@/lib/api-client";
+import { applySetCookieHeaders, getSetCookieValue } from "@/lib/auth-cookies";
 import { clearAccessTokenCookie, setAccessTokenCookie } from "@/lib/auth";
 import { loginSchema } from "@/lib/validators";
 
@@ -26,12 +27,14 @@ export async function loginAction(formData: FormData): Promise<LoginActionResult
 
   try {
     const response = await loginRequest(parsed.data.email, parsed.data.password);
-    console.log("[LoginAction] Login successful, setting cookie...");
-    await setAccessTokenCookie(response.accessToken);
-    console.log("[LoginAction] Cookie set, returning success");
+    await applySetCookieHeaders(response.setCookies);
+    const accessToken = getSetCookieValue(response.setCookies, "ta_access");
+    if (!accessToken) {
+      throw new Error("login response did not include an access token cookie");
+    }
+    await setAccessTokenCookie(accessToken);
     return { success: true };
   } catch (error) {
-    console.error("[LoginAction] Login failed:", error);
     await clearAccessTokenCookie();
     if (isApiError(error)) {
       const apiError = error as ApiError;

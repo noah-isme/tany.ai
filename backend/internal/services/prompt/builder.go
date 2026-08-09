@@ -14,7 +14,26 @@ const (
 	defaultMaxServicesInPrompt = 3
 	defaultMaxProjectsInPrompt = 3
 	defaultMaxPostsInPrompt    = 2
+	// MaxQuestionRunes bounds user-controlled text entering prompt construction.
+	MaxQuestionRunes = 2000
+	// MaxContextRunes bounds the complete prompt sent to an AI provider.
+	MaxContextRunes = 6000
 )
+
+// TruncateRunes limits text without splitting a UTF-8 code point.
+func TruncateRunes(value string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return value
+	}
+	if limit <= 3 {
+		return string(runes[:limit])
+	}
+	return string(runes[:limit-3]) + "..."
+}
 
 func maxFromEnv(key string, fallback int) int {
 	if fallback <= 0 {
@@ -32,7 +51,7 @@ func maxFromEnv(key string, fallback int) int {
 // Empty or whitespace questions will return an error about invalid input.
 func BuildPrompt(base kb.KnowledgeBase, question string) string {
 	// Validate and sanitize input
-	question = strings.TrimSpace(question)
+	question = TruncateRunes(strings.TrimSpace(question), MaxQuestionRunes)
 	if question == "" {
 		return "Mohon maaf, saya tidak dapat memproses pertanyaan kosong. Silakan ajukan pertanyaan Anda."
 	}
@@ -58,11 +77,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 
 	// Start with the question
 	builder.WriteString("Pertanyaan: ")
-	if len(question) > 100 {
-		builder.WriteString(question[:97] + "...")
-	} else {
-		builder.WriteString(question)
-	}
+	builder.WriteString(TruncateRunes(question, 100))
 	builder.WriteString("\n\n")
 
 	// Add context header
@@ -84,9 +99,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 		}
 		if profile.Bio != "" {
 			bio := profile.Bio
-			if len(bio) > 200 {
-				bio = bio[:197] + "..."
-			}
+			bio = TruncateRunes(bio, 200)
 			builder.WriteString(fmt.Sprintf("- Bio: %s\n", bio))
 		}
 		builder.WriteString("\n")
@@ -111,9 +124,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			details := make([]string, 0, 3)
 			if service.Description != "" {
 				desc := service.Description
-				if len(desc) > 100 {
-					desc = desc[:97] + "..."
-				}
+				desc = TruncateRunes(desc, 100)
 				details = append(details, desc)
 			}
 			if len(service.PriceRange) > 0 {
@@ -129,9 +140,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			if len(details) > 0 {
 				line += " — " + strings.Join(details, "; ")
 			}
-			if len(line) > 200 {
-				line = line[:197] + "..."
-			}
+			line = TruncateRunes(line, 200)
 			builder.WriteString(line)
 			builder.WriteString("\n")
 		}
@@ -157,9 +166,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			details := make([]string, 0, 3)
 			if project.Description != "" {
 				desc := project.Description
-				if len(desc) > 100 {
-					desc = desc[:97] + "..."
-				}
+				desc = TruncateRunes(desc, 100)
 				details = append(details, desc)
 			}
 			if len(project.TechStack) > 0 {
@@ -175,9 +182,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			if len(details) > 0 {
 				line += " — " + strings.Join(details, "; ")
 			}
-			if len(line) > 200 {
-				line = line[:197] + "..."
-			}
+			line = TruncateRunes(line, 200)
 			builder.WriteString(line)
 			builder.WriteString("\n")
 		}
@@ -198,9 +203,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			}
 			if post.Summary != "" {
 				summary := post.Summary
-				if len(summary) > 120 {
-					summary = summary[:117] + "..."
-				}
+				summary = TruncateRunes(summary, 120)
 				details = append(details, summary)
 			}
 			if post.URL != "" {
@@ -209,9 +212,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 			if len(details) > 0 {
 				line += " — " + strings.Join(details, "; ")
 			}
-			if len(line) > 200 {
-				line = line[:197] + "..."
-			}
+			line = TruncateRunes(line, 200)
 			builder.WriteString(line)
 			builder.WriteString("\n")
 		}
@@ -227,7 +228,7 @@ func BuildPrompt(base kb.KnowledgeBase, question string) string {
 	result := builder.String()
 
 	// If we need to trim, do it intelligently to keep important parts
-	if len(result) > maxLen {
+	if len([]rune(result)) > maxLen {
 		const summaryFormat = `Anda adalah %s, %s yang berlokasi di %s.
 
 %s
@@ -277,16 +278,16 @@ Berikan jawaban untuk: %s`
 		}
 
 		// Format the shortened version
-		return fmt.Sprintf(summaryFormat,
+		return TruncateRunes(fmt.Sprintf(summaryFormat,
 			profile.Name,
 			role,
 			location,
 			serviceDesc,
 			"Instruksi: Jawab dengan ringkas dan ramah dalam bahasa Indonesia. Gunakan hanya informasi yang tersedia di atas.",
-			strings.TrimSpace(question))
+			strings.TrimSpace(question)), MaxContextRunes)
 	}
 
-	return result
+	return TruncateRunes(result, MaxContextRunes)
 }
 
 func topServices(services []kb.Service, limit int) []kb.Service {
@@ -369,7 +370,7 @@ func SummarizeForHuman(question string, base kb.KnowledgeBase) string {
 
 	builder := strings.Builder{}
 	builder.WriteString("Pertanyaan diterima: ")
-	builder.WriteString(strings.TrimSpace(question))
+	builder.WriteString(TruncateRunes(strings.TrimSpace(question), MaxQuestionRunes))
 	builder.WriteString("\n\n")
 	if base.Profile.Name != "" {
 		builder.WriteString(fmt.Sprintf("Halo! Saya %s. ", base.Profile.Name))

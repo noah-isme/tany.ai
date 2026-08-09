@@ -18,6 +18,7 @@ type stubRepository struct {
 	events          []models.AnalyticsEvent
 	total           int64
 	lastEventFilter EventFilter
+	deletedBefore   time.Time
 }
 
 func (s *stubRepository) InsertEvent(ctx context.Context, event models.AnalyticsEvent) (models.AnalyticsEvent, error) {
@@ -47,6 +48,11 @@ func (s *stubRepository) AggregateDaily(ctx context.Context, filter RangeFilter)
 
 func (s *stubRepository) UpsertSummary(ctx context.Context, date time.Time) error {
 	s.summaries = append(s.summaries, date)
+	return nil
+}
+
+func (s *stubRepository) DeleteBefore(ctx context.Context, cutoff time.Time) error {
+	s.deletedBefore = cutoff
 	return nil
 }
 
@@ -93,6 +99,12 @@ func TestRecordChatInsertsEventAndSummary(t *testing.T) {
 	}
 	if len(repo.summaries) != 1 {
 		t.Fatalf("expected summary upserted once, got %d", len(repo.summaries))
+	}
+	if inserted.Metadata["session_id"] != chatID.String() {
+		t.Fatalf("expected chat ID to be recorded as session ID")
+	}
+	if _, ok := inserted.Metadata["user_id"]; ok {
+		t.Fatalf("anonymous chat must not be recorded as a user")
 	}
 }
 
@@ -146,5 +158,19 @@ func TestEventsEnforcesLimit(t *testing.T) {
 	}
 	if repo.lastEventFilter.Limit != 100 {
 		t.Fatalf("expected limit to be capped to 100, got %d", repo.lastEventFilter.Limit)
+	}
+}
+
+func TestCleanupRetentionUsesConfiguredWindow(t *testing.T) {
+	repo := &stubRepository{}
+	service := NewService(repo, 30, true)
+	if err := service.CleanupRetention(context.Background()); err != nil {
+		t.Fatalf("cleanup retention: %v", err)
+	}
+	if repo.deletedBefore.IsZero() {
+		t.Fatal("expected retention cleanup to call repository")
+	}
+	if age := time.Since(repo.deletedBefore); age < 29*24*time.Hour || age > 31*24*time.Hour {
+		t.Fatalf("unexpected retention cutoff: %s", repo.deletedBefore)
 	}
 }

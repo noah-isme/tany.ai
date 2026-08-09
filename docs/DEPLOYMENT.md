@@ -14,8 +14,10 @@ Siapkan variabel berikut sebelum build:
 | Token TTL | `ACCESS_TOKEN_TTL_MIN`, `REFRESH_TOKEN_TTL_DAY`, `REFRESH_COOKIE_NAME` | Menyesuaikan masa berlaku token & nama cookie refresh.【F:backend/internal/config/env.go†L107-L165】 |
 | Rate Limit | `LOGIN_RATE_LIMIT_PER_MIN`, `LOGIN_RATE_LIMIT_BURST`, `KB_RATE_LIMIT_PER_5MIN`, `CHAT_RATE_LIMIT_PER_5MIN`, `UPLOAD_RATE_LIMIT_PER_MIN`, `UPLOAD_RATE_LIMIT_BURST` | Sesuaikan kapasitas trafik untuk login, knowledge base, chat, dan upload.【F:backend/internal/config/env.go†L125-L214】 |
 | Knowledge Base | `KB_CACHE_TTL_SECONDS` | TTL cache knowledge base (detik).【F:backend/internal/config/env.go†L189-L206】 |
+| Analytics | `ENABLE_ANALYTICS`, `ANALYTICS_RETENTION_DAYS` | Mengaktifkan analytics dan menghapus event/ringkasan yang melewati retensi harian.【F:backend/internal/config/env.go†L239-L266】【F:backend/internal/analytics/service.go†L90-L147】 |
 | Storage | `STORAGE_DRIVER` (`supabase`/`s3`), `SUPABASE_URL`, `SUPABASE_BUCKET`, `SUPABASE_SERVICE_ROLE`, `SUPABASE_PUBLIC_URL` | Wajib bila memakai Supabase Storage.【F:backend/internal/config/env.go†L215-L254】 |
 | Storage (S3) | `S3_REGION`, `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_ENDPOINT`, `S3_PUBLIC_BASE_URL`, `S3_FORCE_PATH_STYLE` | Wajib bila memakai penyimpanan kompatibel S3.【F:backend/internal/config/env.go†L254-L314】 |
+| Avatar policy | `AVATAR_ALLOWED_HOSTS` | Host HTTPS exact yang boleh dipakai sebagai URL avatar; gunakan host CDN/storage publik, bukan endpoint internal.【F:backend/internal/handlers/admin/profile.go†L70-L123】【F:backend/internal/dto/avatar.go†L1-L86】 |
 | Upload Policy | `UPLOAD_MAX_MB`, `UPLOAD_ALLOWED_MIME`, `ALLOW_SVG` | Atur kebijakan upload sesuai kebutuhan brand.【F:backend/internal/config/env.go†L147-L206】 |
 | AI Model | `AI_MODEL` | Nama model yang dicatat di log & respons chat.【F:backend/internal/config/env.go†L206-L214】 |
 | Frontend → API | `API_BASE_URL` atau `NEXT_PUBLIC_API_BASE_URL` | URL API yang digunakan Next.js (produk & staging).【F:frontend/lib/env.ts†L1-L9】 |
@@ -25,8 +27,8 @@ Siapkan variabel berikut sebelum build:
 
 ## 2. Database Migration & Seed
 1. Pastikan database siap pakai.
-2. Jalankan migrasi: `make migrate` (meneruskan ke `backend/cmd/migrate`).【F:backend/Makefile†L7-L9】
-3. Jalankan seed dasar: `make seed` untuk mengisi profil, layanan, dan proyek contoh.【F:backend/Makefile†L11-L13】【F:backend/cmd/seed/main.go†L22-L115】
+2. Jalankan migrasi: `make migrate` (meneruskan ke `backend/cmd/migrate`). Migrasi terbaru membuat kolom sesi analytics dan tabel versi cache knowledge base; jalankan sebelum instance API baru menerima traffic.【F:backend/Makefile†L7-L9】【F:backend/migrations/202608090000_add_analytics_sessions.up.sql†L1-L20】【F:backend/migrations/202608090001_add_kb_cache_version.up.sql†L1-L15】
+3. Jalankan seed dasar dengan password bootstrap dari secret manager hanya pada database baru: `ADMIN_BOOTSTRAP_PASSWORD='<password-kuat-sekali-pakai>' make seed`. Seeder tidak menimpa password akun admin yang sudah ada.【F:backend/cmd/seed/main.go†L22-L115】
 
 ## 3. Build & Jalankan Backend
 1. Install dependency Go: `go mod download` di folder `backend`.
@@ -38,11 +40,22 @@ Siapkan variabel berikut sebelum build:
    Proses ini memuat config environment, membuka koneksi database, dan menjalankan server Gin pada port `PORT` (default 8080).【F:backend/cmd/api/main.go†L16-L55】【F:backend/internal/server/server.go†L104-L134】
 4. Pastikan log JSON menampilkan `method`, `path`, `status`, `latency_ms`, `ip` untuk memudahkan monitoring.【F:backend/internal/middleware/logger.go†L1-L23】
 
+Operasi reindex embedding dan sinkronisasi sumber eksternal tidak menunggu
+selesainya pekerjaan di request HTTP. Keduanya mengembalikan `202 Accepted`
+beserta `jobId`; pantau `GET /api/admin/jobs/{id}` sampai status `succeeded` atau
+`failed`. Jangan menjalankan sync dan reindex bersamaan.
+
 ## 4. Build & Jalankan Frontend
 1. Masuk ke `frontend/`, install dependency: `npm install` atau `npm ci` di CI.
 2. Build produksi: `npm run build` (Next.js).【F:frontend/package.json†L6-L18】
 3. Jalankan server produksi: `npm run start` dengan variabel `PORT` sesuai kebutuhan (default 3000). Middleware akan memaksa HTTPS dan memvalidasi token admin di produksi.【F:frontend/middleware.ts†L1-L60】
 4. Pastikan header keamanan (CSP, HSTS, Referrer-Policy) aktif di semua response.【F:frontend/next.config.ts†L15-L52】
+
+Konfigurasi image host Next.js dibaca saat build. Jika memakai CDN avatar
+khusus, set `AVATAR_ALLOWED_HOSTS` pada backend dan `AVATAR_ALLOWED_HOSTS` atau
+`NEXT_PUBLIC_AVATAR_ALLOWED_HOSTS` pada environment build frontend. Nilainya
+harus berupa host HTTPS yang sama persis; wildcard dan host internal tidak
+didukung.【F:frontend/next.config.ts†L3-L34】
 
 ## 5. Integrasi CI/CD
 - Workflow GitHub Actions `CI` otomatis menjalankan lint, test, build, dan Playwright e2e. Gunakan badge CI di README untuk memantau status setiap branch.【F:.github/workflows/ci.yml†L9-L88】
@@ -50,8 +63,10 @@ Siapkan variabel berikut sebelum build:
 
 ## 6. Monitoring & Logging
 - Gunakan log JSON backend untuk menganalisis latensi & status request. Tambahkan shipping log (misal ke Grafana Loki atau ELK) sesuai infrastruktur Anda.【F:backend/internal/middleware/logger.go†L1-L23】
-- Gunakan header `request_id` (bisa ditambahkan di reverse proxy) untuk korelasi error lintas layanan.
+- Backend menerbitkan header `X-Request-ID` dan memasukkannya ke log untuk korelasi error lintas layanan; reverse proxy boleh meneruskan ID yang sudah tervalidasi.
+- Backend tidak mempercayai `X-Forwarded-For` secara default. Terapkan rate limit tambahan di edge/reverse proxy dan hanya aktifkan trusted-proxy CIDR yang benar-benar dikelola jika deployment memerlukannya.
 - Pantau storage upload melalui log handler uploads (menyertakan mime, size, key, latency).【F:backend/internal/handlers/admin/uploads.go†L130-L206】
+- Pada deployment multi-instance, semua instance harus memakai database yang sama agar invalidasi versi cache knowledge base terlihat lintas instance. Migrasi `knowledge_base_cache_version` harus selesai sebelum rollout.
 
 ## 7. Security Checklist
 | ✅ | Item | Sumber |
@@ -61,6 +76,11 @@ Siapkan variabel berikut sebelum build:
 | ✅ | JWT tervalidasi & role guard admin | Middleware backend `Authn` + `AuthzAdmin` serta middleware Next.js.|【F:backend/internal/server/server.go†L58-L116】【F:frontend/middleware.ts†L16-L60】 |
 | ✅ | Rate limit global untuk login/chat/knowledge/upload | Rate limiter dibangun via `auth.NewRateLimiter`.【F:backend/internal/auth/ratelimit.go†L12-L68】【F:backend/internal/server/server.go†L58-L116】 |
 | ✅ | Panic recovery & logging untuk API | Middleware `RecoverWithLog` menangani panic dan mencatat stack trace.【F:backend/internal/middleware/recover.go†L1-L19】 |
+| ✅ | URL avatar dibatasi ke host storage/CDN yang disetujui | Backend dan `next/image` memakai allowlist host HTTPS exact.【F:backend/internal/dto/avatar.go†L1-L86】【F:frontend/next.config.ts†L3-L34】 |
+| ✅ | Rate limit tidak dapat dibypass dengan forwarded header arbitrer | Trusted proxy Gin dinonaktifkan sampai CIDR proxy dikonfigurasi eksplisit; tetap batasi traffic di edge.【F:backend/internal/server/server.go†L40-L48】 |
+| ✅ | CORS membandingkan origin secara exact | `FRONTEND_ORIGIN` dinormalisasi sebagai scheme/host/port; prefix host dan origin dengan path/query tidak diterima.【F:backend/internal/middleware/cors.go†L42-L118】 |
+| ✅ | Refresh token tidak diekspos ke JavaScript klien | BFF same-origin meneruskan cookie HttpOnly, merotasi sesi saat refresh, dan logout memanggil endpoint revoke backend.【F:frontend/app/api/auth/refresh/route.ts†L1-L53】【F:frontend/app/api/auth/logout/route.ts†L1-L38】 |
+| ✅ | Prompt knowledge base dan credential provider tidak masuk log/response publik | Chat hanya mengembalikan jawaban, menyimpan hash/ukuran prompt, dan Gemini mengirim key melalui `x-goog-api-key` serta log metadata/token saja.【F:backend/internal/handlers/chat_handler.go†L115-L204】【F:backend/internal/ai/gemini.go†L95-L189】 |
 
 ## 8. Deploy Checklist Singkat
 1. Pastikan pipeline `CI` hijau.
@@ -68,4 +88,3 @@ Siapkan variabel berikut sebelum build:
 3. Jalankan `go vet ./... && go test ./... && go build ./...` di backend sebelum tagging.
 4. Jalankan `npm run lint && npm test && CI=1 npm run build && npm run test:e2e` di frontend.
 5. Buat tag `v1.0.0` dan release notes setelah staging disetujui.
-

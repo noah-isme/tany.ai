@@ -22,9 +22,11 @@ func init() {
 	gin.SetMode(gin.TestMode)
 }
 
+const testPassword = "test-only-password-123"
+
 func TestLoginSuccess(t *testing.T) {
 	repo := newUserRepoStub()
-	passwordHash, err := appauth.HashPassword("Admin#12345")
+	passwordHash, err := appauth.HashPassword(testPassword)
 	require.NoError(t, err)
 	userID := uuid.New()
 	repo.addUser(models.User{ID: userID, Email: "admin@example.com", PasswordHash: passwordHash}, []string{"admin"})
@@ -36,7 +38,7 @@ func TestLoginSuccess(t *testing.T) {
 	router := gin.New()
 	router.POST("/login", handler.Login)
 
-	body := bytes.NewBufferString(`{"email":"admin@example.com","password":"Admin#12345"}`)
+	body := bytes.NewBufferString(`{"email":"admin@example.com","password":"test-only-password-123"}`)
 	req := httptest.NewRequest(http.MethodPost, "/login", body)
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "203.0.113.1:1234"
@@ -71,7 +73,7 @@ func TestLoginSuccess(t *testing.T) {
 
 func TestLoginInvalidCredentials(t *testing.T) {
 	repo := newUserRepoStub()
-	passwordHash, err := appauth.HashPassword("Admin#12345")
+	passwordHash, err := appauth.HashPassword(testPassword)
 	require.NoError(t, err)
 	repo.addUser(models.User{ID: uuid.New(), Email: "admin@example.com", PasswordHash: passwordHash}, []string{"admin"})
 
@@ -96,7 +98,7 @@ func TestLoginInvalidCredentials(t *testing.T) {
 
 func TestLoginRateLimited(t *testing.T) {
 	repo := newUserRepoStub()
-	passwordHash, err := appauth.HashPassword("Admin#12345")
+	passwordHash, err := appauth.HashPassword(testPassword)
 	require.NoError(t, err)
 	repo.addUser(models.User{ID: uuid.New(), Email: "admin@example.com", PasswordHash: passwordHash}, []string{"admin"})
 
@@ -109,7 +111,7 @@ func TestLoginRateLimited(t *testing.T) {
 	router.POST("/login", handler.Login)
 
 	doLogin := func() *httptest.ResponseRecorder {
-		body := bytes.NewBufferString(`{"email":"admin@example.com","password":"Admin#12345"}`)
+		body := bytes.NewBufferString(`{"email":"admin@example.com","password":"test-only-password-123"}`)
 		req := httptest.NewRequest(http.MethodPost, "/login", body)
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "198.51.100.1:1234"
@@ -124,7 +126,7 @@ func TestLoginRateLimited(t *testing.T) {
 
 func TestRefreshSuccess(t *testing.T) {
 	repo := newUserRepoStub()
-	passwordHash, err := appauth.HashPassword("Admin#12345")
+	passwordHash, err := appauth.HashPassword(testPassword)
 	require.NoError(t, err)
 	userID := uuid.New()
 	repo.addUser(models.User{ID: userID, Email: "admin@example.com", PasswordHash: passwordHash}, []string{"admin"})

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -45,10 +45,7 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
   const [status, setStatus] = useState(emptyStatus);
   const [isPending, startTransition] = useTransition();
   const [pendingId, setPendingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSkills(initialSkills);
-  }, [initialSkills]);
+  const [isReordering, setIsReordering] = useState(false);
 
   const sensors = useSensors(useSensor(PointerSensor));
 
@@ -72,22 +69,25 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;
-    if (!over || active.id === over.id) {
+    if (isPending || isReordering || !over || active.id === over.id) {
       return;
     }
-    setSkills((items) => {
-      const oldIndex = items.findIndex((item) => item.id === active.id);
-      const newIndex = items.findIndex((item) => item.id === over.id);
-      const reordered = arrayMove(items, oldIndex, newIndex);
-      startTransition(async () => {
-        setStatus(null);
-        const payload = reordered.map((skill, index) => ({ id: skill.id, order: index }));
-        const result = await reorderSkill({ items: payload });
-        if (!result.success) {
-          setStatus({ type: "error", message: result.error });
-        }
-      });
-      return reordered;
+    const oldIndex = skills.findIndex((item) => item.id === active.id);
+    const newIndex = skills.findIndex((item) => item.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+    const previous = skills;
+    const reordered = arrayMove(previous, oldIndex, newIndex);
+    setSkills(reordered);
+    setIsReordering(true);
+    startTransition(async () => {
+      setStatus(null);
+      const payload = reordered.map((skill, index) => ({ id: skill.id, order: index }));
+      const result = await reorderSkill({ items: payload });
+      if (!result.success) {
+        setSkills(previous);
+        setStatus({ type: "error", message: result.error });
+      }
+      setIsReordering(false);
     });
   };
 
@@ -131,29 +131,25 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
   };
 
   const handleMove = (id: string, direction: "up" | "down") => {
-    let nextOrder: Skill[] | null = null;
-    setSkills((items) => {
-      const index = items.findIndex((item) => item.id === id);
-      if (index < 0) {
-        return items;
+    if (isPending || isReordering) return;
+    const index = skills.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const targetIndex = direction === "up" ? Math.max(0, index - 1) : Math.min(skills.length - 1, index + 1);
+    if (targetIndex === index) return;
+    const previous = skills;
+    const nextOrder = arrayMove(previous, index, targetIndex);
+    setSkills(nextOrder);
+    setIsReordering(true);
+    startTransition(async () => {
+      setStatus(null);
+      const payload = nextOrder.map((skill, order) => ({ id: skill.id, order }));
+      const result = await reorderSkill({ items: payload });
+      if (!result.success) {
+        setSkills(previous);
+        setStatus({ type: "error", message: result.error });
       }
-      const targetIndex = direction === "up" ? Math.max(0, index - 1) : Math.min(items.length - 1, index + 1);
-      if (targetIndex === index) {
-        return items;
-      }
-      nextOrder = arrayMove(items, index, targetIndex);
-      return nextOrder;
+      setIsReordering(false);
     });
-    if (nextOrder) {
-      startTransition(async () => {
-        setStatus(null);
-        const payload = nextOrder!.map((skill, order) => ({ id: skill.id, order }));
-        const result = await reorderSkill({ items: payload });
-        if (!result.success) {
-          setStatus({ type: "error", message: result.error });
-        }
-      });
-    }
   };
 
   const items = useMemo(() => skills.map((skill) => skill.id), [skills]);
@@ -209,7 +205,7 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
                     skill={skill}
                     onUpdate={handleUpdate}
                     onDelete={handleDelete}
-                    disabled={isPending && pendingId !== skill.id}
+                    disabled={isPending || isReordering}
                     isPending={isPending && pendingId === skill.id}
                     onMove={handleMove}
                     canMoveUp={index > 0}

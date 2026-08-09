@@ -41,13 +41,16 @@ Modul analytics menyediakan observabilitas real-time untuk performa chat Tany.AI
 ### `analytics_summary`
 
 Snapshot harian dengan breakdown provider. Kolom `provider_breakdown` berupa objek JSON `{ provider: { totalChats, avgResponseTime, successRate } }`.
+`unique_sessions` menghitung sesi chat berbeda, sedangkan `unique_users` hanya
+menghitung user ID terautentikasi yang diberikan oleh server. Chat anonim dapat
+memiliki session tetapi tidak menambah jumlah user teridentifikasi.
 
 ## Environment Variables
 
 | Variabel                     | Default | Deskripsi                                           |
 |------------------------------|---------|-----------------------------------------------------|
 | `ENABLE_ANALYTICS`           | `false` | Aktifkan/Nonaktifkan pencatatan analytics           |
-| `ANALYTICS_RETENTION_DAYS`   | `90`    | Menyimpan ringkasan selama N hari                   |
+| `ANALYTICS_RETENTION_DAYS`   | `90`    | Retensi event dan ringkasan selama N hari; cleanup berjalan otomatis setiap hari |
 | `PROMETHEUS_PORT`            | `9090`  | Tersedia untuk integrasi metrik lanjutan (opsional) |
 
 ## API Endpoints
@@ -57,6 +60,13 @@ Semua endpoint berada di bawah `/api/admin/analytics` dan membutuhkan autentikas
 - `GET /summary` — ringkasan periode (filter: `from`, `to`, `source`, `provider`).
 - `GET /events` — daftar event granular, mendukung pagination (`page`, `limit`) dan filter `type`.
 - `GET /leads` — alias `events` dengan `event_type = lead`.
+
+Filter `from` bersifat inklusif dan `to` bersifat eksklusif. Untuk nilai
+date-only seperti `to=2026-08-09`, backend otomatis memakai batas eksklusif
+`2026-08-10T00:00:00Z`, sehingga seluruh tanggal 9 Agustus tetap masuk hasil.
+Nilai RFC3339 tetap dihormati apa adanya. Jangan gunakan alamat IP sebagai
+identitas user; gunakan session untuk menghitung kunjungan anonim dan user ID
+terautentikasi untuk metrik user.
 
 ## Frontend Dashboard
 
@@ -68,7 +78,14 @@ Halaman `/admin/analytics` menampilkan:
 4. **Lead & Conversion**: bar chart + tabel lead terbaru.
 5. **Log Interaksi**: tabel event chat beserta status provider.
 
-Filter rentang tanggal, provider, dan sumber tersedia di panel atas. Data auto-refresh setiap 5 menit.
+Filter rentang tanggal, provider, dan sumber tersedia di panel atas. Rentang
+date-only pada dashboard mencakup seluruh hari yang dipilih sebagai tanggal
+akhir. Data auto-refresh setiap 5 menit.
+
+Retensi dijalankan oleh backend secara berkala. Saat `ANALYTICS_RETENTION_DAYS`
+diset, event granular dan snapshot harian yang lebih tua dari batas tersebut
+dihapus dalam satu operasi database. Jalankan migrasi terbaru sebelum
+mengaktifkan analytics di production.
 
 ## Testing
 
@@ -91,7 +108,8 @@ Gunakan Playwright tag `@analytics` setelah menambahkan skenario di suite E2E.
 ## Troubleshooting
 
 - **Analytics tidak aktif**: pastikan `ENABLE_ANALYTICS=true` di environment server.
-- **Grafik kosong**: cek apakah rentang tanggal tidak melebihi retensi atau belum ada event.
+- **Grafik kosong**: cek apakah rentang tanggal tidak melebihi retensi atau belum ada event. Pastikan filter `to` memakai tanggal kalender yang diinginkan, bukan tengah malam hari sebelumnya.
 - **Latency selalu 0**: verifikasi `chat_handler` menyuplai `RecordChat` dengan durasi.
+- **Jumlah user 0 tetapi session ada**: ini normal untuk chat anonim; hanya user ID terautentikasi yang masuk ke metrik `unique_users`.
 
 Untuk insight lanjutan (export ke Prometheus, dsb) gunakan data `analytics_summary` sebagai sumber ETL.

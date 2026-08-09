@@ -58,17 +58,42 @@ export async function apiFetch<T = unknown>(path: string, init: ApiRequestInit =
     }
   }
 
-  const bearer = await resolveAuthToken(token, withAuth);
-  if (bearer) {
-    requestHeaders.set("Authorization", `Bearer ${bearer}`);
+  const canRefresh = withAuth && token === undefined && typeof window === "undefined";
+  let refreshServerToken: (() => Promise<string | null>) | null = null;
+  let bearer = await resolveAuthToken(token, withAuth);
+
+  if (canRefresh) {
+    const serverAuth = await import("./api-client-server");
+    refreshServerToken = serverAuth.refreshServerAuthToken;
+    if (bearer && (await serverAuth.accessTokenNeedsRefresh(bearer))) {
+      bearer = (await refreshServerToken()) ?? bearer;
+    }
   }
 
-  const response = await fetch(resolveApiUrl(path), {
-    method,
-    headers: requestHeaders,
-    body: requestBody,
-    cache,
-  });
+  const send = async (authToken: string | null): Promise<Response> => {
+    const requestHeadersWithAuth = new Headers(requestHeaders);
+    if (authToken) {
+      requestHeadersWithAuth.set("Authorization", `Bearer ${authToken}`);
+    } else {
+      requestHeadersWithAuth.delete("Authorization");
+    }
+
+    return fetch(resolveApiUrl(path), {
+      method,
+      headers: requestHeadersWithAuth,
+      body: requestBody,
+      cache,
+    });
+  };
+
+  let response = await send(bearer);
+  if (response.status === 401 && refreshServerToken) {
+    const refreshed = await refreshServerToken();
+    if (refreshed && refreshed !== bearer) {
+      bearer = refreshed;
+      response = await send(bearer);
+    }
+  }
 
   const contentType = response.headers.get("content-type") ?? "";
   const isJson = contentType.includes("application/json");

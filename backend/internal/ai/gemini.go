@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/tanydotai/tanyai/backend/internal/requestid"
 )
 
 const (
@@ -89,10 +93,6 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 	}
 	endpoint = strings.TrimSuffix(endpoint, "/")
 
-	// Debug output
-	fmt.Printf("Gemini request to: %s/v1beta/models/%s:generateContent\n", endpoint, g.Model)
-	fmt.Printf("Request body: %s\n", string(body))
-
 	apiURL := fmt.Sprintf("%s/v1beta/models/%s:generateContent", endpoint, g.Model)
 	req, err := http.NewRequestWithContext(
 		ctx,
@@ -104,39 +104,39 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 		return Response{}, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	query := req.URL.Query()
-	query.Set("key", g.Key)
-	req.URL.RawQuery = query.Encode()
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", g.Key)
 
 	client := g.Client
 	if client == nil {
 		client = http.DefaultClient
 	}
 
+	started := time.Now()
+	requestID := requestid.FromContext(ctx)
+	if requestID == "" {
+		requestID = uuid.NewString()
+	}
 	resp, err := client.Do(req)
 	if err != nil {
+		slog.Warn("gemini_generation_failed", "model", g.Model, "request_id", requestID, "latency_ms", time.Since(started).Milliseconds(), "error", err)
 		return Response{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))
+		slog.Warn("gemini_generation_failed", "model", g.Model, "request_id", requestID, "latency_ms", time.Since(started).Milliseconds(), "status", resp.StatusCode)
 		return Response{}, fmt.Errorf(
-			"gemini request failed: status=%d body=%s",
+			"gemini request failed: status=%d",
 			resp.StatusCode,
-			strings.TrimSpace(string(data)),
 		)
 	}
 
-	// Read and log the response body for debugging
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return Response{}, fmt.Errorf("failed to read response body: %w", err)
 	}
-
-	fmt.Printf("Gemini API Response: %s\n", string(bodyBytes))
-	resp.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
 
 	var decoded struct {
 		Error struct {
@@ -152,18 +152,21 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 			} `json:"content"`
 			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			TotalTokenCount      int `json:"totalTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
+		} `json:"usageMetadata"`
 	}
 
 	if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&decoded); err != nil {
-		return Response{}, fmt.Errorf("failed to decode response: %w\nResponse body: %s", err, string(bodyBytes))
+		return Response{}, fmt.Errorf("failed to decode gemini response: %w", err)
 	}
 
 	if decoded.Error.Message != "" {
+		slog.Warn("gemini_generation_failed", "model", g.Model, "request_id", requestID, "latency_ms", time.Since(started).Milliseconds(), "status", decoded.Error.Status)
 		return Response{}, fmt.Errorf("gemini API error: %s", decoded.Error.Message)
-	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
-		return Response{}, fmt.Errorf("failed to decode gemini response: %w", err)
 	}
 
 	if len(decoded.Candidates) == 0 || len(decoded.Candidates[0].Content.Parts) == 0 {
@@ -174,6 +177,16 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 	if text == "" {
 		return Response{}, errors.New("empty response from gemini")
 	}
+
+	slog.Info("gemini_generation_completed",
+		"model", g.Model,
+		"request_id", requestID,
+		"latency_ms", time.Since(started).Milliseconds(),
+		"prompt_tokens", decoded.UsageMetadata.PromptTokenCount,
+		"candidate_tokens", decoded.UsageMetadata.CandidatesTokenCount,
+		"thoughts_tokens", decoded.UsageMetadata.ThoughtsTokenCount,
+		"total_tokens", decoded.UsageMetadata.TotalTokenCount,
+	)
 
 	return Response{Text: text}, nil
 }

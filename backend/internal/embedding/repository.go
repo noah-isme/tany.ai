@@ -19,6 +19,7 @@ const personalizationConfigKey = "personalization"
 // Repository defines persistence operations for embeddings and personalization settings.
 type Repository interface {
 	Upsert(ctx context.Context, embedding models.Embedding) error
+	ReplaceAll(ctx context.Context, embeddings []models.Embedding) error
 	DeleteByKind(ctx context.Context, kind string) error
 	DeleteAll(ctx context.Context) error
 	Count(ctx context.Context) (int64, error)
@@ -41,24 +42,12 @@ type sqlRepository struct {
 }
 
 func (r *sqlRepository) Upsert(ctx context.Context, embedding models.Embedding) error {
-	if embedding.ID == uuid.Nil {
-		embedding.ID = uuid.New()
-	}
-	if embedding.Metadata == nil {
-		embedding.Metadata = models.JSONB{}
-	}
-	if embedding.Content == "" {
-		return errors.New("embedding content is required")
-	}
-	var vector any
-	if len(embedding.Vector) > 0 {
-		if len(embedding.Vector) != r.dimension {
-			return fmt.Errorf("embedding dimension mismatch: expected %d got %d", r.dimension, len(embedding.Vector))
-		}
-		vector = pgvector.NewVector(embedding.Vector)
+	embedding, vector, createdAt, err := r.prepareEmbedding(embedding)
+	if err != nil {
+		return err
 	}
 
-	_, err := r.db.ExecContext(ctx, `
+	_, err = r.db.ExecContext(ctx, `
         INSERT INTO embeddings (id, kind, ref_id, content, vector, metadata, created_at, updated_at)
         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()), now())
         ON CONFLICT (id) DO UPDATE
@@ -68,8 +57,85 @@ func (r *sqlRepository) Upsert(ctx context.Context, embedding models.Embedding) 
             vector = EXCLUDED.vector,
             metadata = EXCLUDED.metadata,
             updated_at = now()
-    `, embedding.ID, embedding.Kind, embedding.RefID, embedding.Content, vector, embedding.Metadata, embedding.CreatedAt)
+	`, embedding.ID, embedding.Kind, embedding.RefID, embedding.Content, vector, embedding.Metadata, createdAt)
 	return err
+}
+
+func (r *sqlRepository) prepareEmbedding(embedding models.Embedding) (models.Embedding, any, any, error) {
+	if embedding.ID == uuid.Nil {
+		embedding.ID = uuid.New()
+	}
+	if embedding.Metadata == nil {
+		embedding.Metadata = models.JSONB{}
+	}
+	if embedding.Content == "" {
+		return models.Embedding{}, nil, nil, errors.New("embedding content is required")
+	}
+	var vector any
+	if len(embedding.Vector) > 0 {
+		if len(embedding.Vector) != r.dimension {
+			return models.Embedding{}, nil, nil, fmt.Errorf("embedding dimension mismatch: expected %d got %d", r.dimension, len(embedding.Vector))
+		}
+		vector = pgvector.NewVector(embedding.Vector)
+	}
+	var createdAt any
+	if !embedding.CreatedAt.IsZero() {
+		createdAt = embedding.CreatedAt
+	}
+	return embedding, vector, createdAt, nil
+}
+
+// ReplaceAll stages a complete reindex and swaps it into place in one
+// transaction. A failed provider call or database write leaves the previous
+// index untouched.
+func (r *sqlRepository) ReplaceAll(ctx context.Context, embeddings []models.Embedding) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+
+	if _, err := tx.ExecContext(ctx, `
+		CREATE TEMP TABLE embedding_reindex_stage
+		(LIKE embeddings INCLUDING DEFAULTS)
+		ON COMMIT DROP`); err != nil {
+		return err
+	}
+
+	for _, embedding := range embeddings {
+		embedding, vector, createdAt, err := r.prepareEmbedding(embedding)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO embedding_reindex_stage
+				(id, kind, ref_id, content, vector, metadata, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()), now())`,
+			embedding.ID, embedding.Kind, embedding.RefID, embedding.Content, vector, embedding.Metadata, createdAt); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM embeddings`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO embeddings
+			(id, kind, ref_id, content, vector, metadata, created_at, updated_at)
+		SELECT id, kind, ref_id, content, vector, metadata, created_at, updated_at
+		FROM embedding_reindex_stage`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func (r *sqlRepository) DeleteByKind(ctx context.Context, kind string) error {

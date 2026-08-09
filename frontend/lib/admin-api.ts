@@ -23,6 +23,12 @@ export type AnalyticsFilter = {
   type?: string;
 };
 
+export type BackgroundJob = {
+  jobId: string;
+  type: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+};
+
 export async function fetchProfile(): Promise<Profile> {
   const response = await apiFetch<{ data: Profile }>("/api/admin/profile");
   return response.data;
@@ -154,8 +160,8 @@ export async function fetchExternalSources(): Promise<PaginatedResponse<External
 
 export async function syncExternalSource(
   id: string,
-): Promise<{ itemsUpserted: number; message?: string; etag?: string; lastModified?: string }> {
-  const response = await apiFetch<{ data: { itemsUpserted: number; message?: string; etag?: string; lastModified?: string } }>(
+): Promise<BackgroundJob> {
+  const response = await apiFetch<{ data: BackgroundJob }>(
     `/api/admin/external/sources/${id}/sync`,
     { method: "POST" },
   );
@@ -211,8 +217,8 @@ export async function updatePersonalizationWeight(weight: number): Promise<numbe
   return response.data.weight;
 }
 
-export async function reindexPersonalization(): Promise<{ indexed: number }> {
-  const response = await apiFetch<{ data: { indexed: number } }>("/api/admin/personalization/reindex", {
+export async function reindexPersonalization(): Promise<BackgroundJob> {
+  const response = await apiFetch<{ data: BackgroundJob }>("/api/admin/personalization/reindex", {
     method: "POST",
   });
   return response.data;

@@ -8,7 +8,8 @@ Integrasi ini memungkinkan Tany.AI menarik proyek, layanan, dan artikel terbaru 
 1. **Sumber eksternal** disimpan di tabel `external_sources`.
 2. **Ingestion service** mengambil sitemap dan halaman HTML, menghormati `robots.txt`, ETag, dan header `Last-Modified`.
 3. **Konten ter-normalisasi** disimpan di `external_items` dan disatukan dengan proyek/layanan internal saat membangun blok prompt.
-4. Admin dapat memicu sinkronisasi manual melalui UI maupun CLI.
+4. Admin dapat memicu sinkronisasi manual melalui UI maupun CLI. Request UI
+   mengembalikan job ID agar pekerjaan crawling tidak terikat timeout HTTP.
 
 ## Variabel lingkungan
 | Nama | Deskripsi | Contoh |
@@ -44,6 +45,10 @@ Perintah ini menggunakan konfigurasi yang sama dengan aplikasi utama, termasuk e
 2. Klik **"Sinkron sekarang"** pada sumber yang diinginkan.
 3. Setelah sukses, tabel konten akan menampilkan item terbaru. Anda dapat mematikan visibilitas tiap item lewat toggle tanpa menghapus data.
 
+Sinkronisasi berikutnya mempertahankan nilai `visible` yang sudah diubah
+manual. Artinya, item yang telah disembunyikan tidak otomatis tampil kembali
+ketika judul atau isi remote berubah.
+
 > **Catatan QA:** Playwright `admin-sync-flow` memastikan tombol "Sinkron sekarang" memanggil action server dan toggle visibilitas langsung memperbarui state UI serta API backend.
 
 ## Penjadwalan otomatis
@@ -54,13 +59,22 @@ Hasil sinkronisasi dijaga idempoten berkat validasi hash konten dan pemanfaatan 
 ### Resolusi Konflik & Pembaruan Konten
 Ketika pipeline mendeteksi konten dengan URL yang sudah ada di database (`idx_external_items_source_url` unik berdasarkan `source_id` dan `LOWER(url)`):
 1. Jika konten mengalami perubahan (nilai `hash` baru), database mendeteksi konflik pada URL tersebut dan melakukan `UPDATE` (upsert).
-2. Data yang diperbarui mencakup `title`, `hash` (nilai hash baru), `summary`, `content`, `metadata`, `published_at`, `visible`, dan `updated_at`.
+2. Data yang diperbarui mencakup `title`, `hash` (nilai hash baru), `summary`, `content`, `metadata`, `published_at`, dan `updated_at`. Nilai `visible` yang telah disimpan admin dipertahankan saat conflict upsert.
 3. Skema ini mencegah terjadinya kegagalan duplikasi (`SQLSTATE 23505`) dan memastikan data disinkronkan secara mulus.
+
+### Keamanan Redirect
+Ingestion hanya mengikuti redirect yang divalidasi ulang. Setiap tujuan harus
+tetap HTTPS, berada pada domain allowlist, dan resolve ke alamat publik; host
+localhost, private, link-local, loopback, dan endpoint metadata cloud diblokir.
+Menambahkan domain ke `EXTERNAL_DOMAIN_ALLOWLIST` berarti mempercayai seluruh
+redirect HTTPS publik dari domain tersebut, jadi tinjau sumber sebelum
+menambahkannya.
 
 ## Troubleshooting
 - **Kegagalan Unique Constraint (SQLSTATE 23505):** Jika sinkronisasi memunculkan error duplikasi kunci pada `idx_external_items_source_url`, pastikan repositori menggunakan target `ON CONFLICT (source_id, LOWER(url))` alih-alih `(source_id, hash)`. Karena URL merupakan bagian dari parameter hash, perubahan konten akan mengubah hash tapi tidak mengubah URL, sehingga target konflik harus berada pada tingkat URL.
 - **Sinkronisasi melewatkan konten baru:** pastikan server remote mengirim ETag/Last-Modified. Gunakan `make external-sync` dengan `LOG_LEVEL=debug` (opsional) untuk melihat log terperinci.
 - **Permintaan diblokir:** cek `EXTERNAL_DOMAIN_ALLOWLIST` serta `robots.txt`. Ingestion tidak akan mengakses domain yang tidak ada di allowlist atau dilarang oleh robots.
+- **Redirect diblokir:** pastikan URL akhir tetap HTTPS dan resolve ke alamat publik yang tidak termasuk localhost/private/link-local/metadata. Redirect ke alamat internal memang ditolak untuk mencegah SSRF.
 - **HTML berformat kompleks:** Sanitizer berbasis [bluemonday](https://github.com/microcosm-cc/bluemonday) menghapus script/iframe. Jika informasi penting hilang, pertimbangkan untuk memperkaya metadata melalui `metadata` JSON.
 - **Konten tidak muncul di chat:** Pastikan item `visible = true`. Prompt builder hanya mengambil item aktif dan menggabungkannya sebagai blok "Portofolio unggulan" serta "Update terbaru".【F:backend/internal/services/prompt/builder.go†L71-L205】
 

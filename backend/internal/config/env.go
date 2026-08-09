@@ -41,6 +41,34 @@ const (
 	defaultPersonalizationWeight = 0.65
 )
 
+// ValidateEmbeddingConfig verifies the model/dimension contract shared by the
+// embedding provider and the current pgvector schema. The schema is fixed at
+// 1536 dimensions, so every provider request must explicitly produce that
+// length.
+func ValidateEmbeddingConfig(provider, model string, dimension int) error {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return errors.New("EMBEDDING_MODEL is required")
+	}
+	if dimension != defaultEmbeddingDimension {
+		return fmt.Errorf("embedding dimension must be %d for the configured vector schema, got %d", defaultEmbeddingDimension, dimension)
+	}
+	if provider == "" {
+		return errors.New("EMBEDDING_PROVIDER is required")
+	}
+	if provider == "openai" {
+		switch strings.ToLower(model) {
+		case "text-embedding-3-small", "text-embedding-3-large":
+			// Both v3 models support requesting the configured 1536-vector
+			// representation explicitly.
+		default:
+			return fmt.Errorf("unsupported OpenAI embedding model %q; use text-embedding-3-small or text-embedding-3-large", model)
+		}
+	}
+	return nil
+}
+
 var defaultAllowedMIMEs = []string{
 	"image/jpeg",
 	"image/png",
@@ -259,9 +287,10 @@ func Load() (Config, error) {
 		if err != nil {
 			return Config{}, fmt.Errorf("invalid EMBEDDING_DIM: %w", err)
 		}
-		if parsed > 0 {
-			cfg.EmbeddingDimension = parsed
+		if parsed <= 0 {
+			return Config{}, errors.New("EMBEDDING_DIM must be greater than zero")
 		}
+		cfg.EmbeddingDimension = parsed
 	}
 
 	if v := os.Getenv("EMBEDDING_CACHE_TTL"); v != "" {
@@ -483,6 +512,10 @@ func Load() (Config, error) {
 		}
 	}
 	cfg.External.SourcesDefault = defaults
+
+	if err := ValidateEmbeddingConfig(cfg.EmbeddingProvider, cfg.EmbeddingModel, cfg.EmbeddingDimension); err != nil {
+		return Config{}, err
+	}
 
 	if err := populateStorageConfig(&cfg); err != nil {
 		return Config{}, err

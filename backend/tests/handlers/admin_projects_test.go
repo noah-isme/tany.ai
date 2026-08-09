@@ -65,6 +65,37 @@ func TestAdminProjectsFeatureNotFound(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+func TestAdminProjectsFeatureFalseIsAccepted(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	repo := &projectRepoStub{featureResult: models.Project{ID: uuid.New(), Title: "Project", IsFeatured: false}}
+	router := setupProjectsRouter(repo)
+
+	payload := map[string]bool{"is_featured": false}
+	body, _ := json.Marshal(payload)
+	url := "/api/admin/projects/" + repo.featureResult.ID.String() + "/feature"
+	req := httptest.NewRequest(http.MethodPatch, url, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestAdminProjectsReorderAcceptsZeroOrder(t *testing.T) {
+	t.Setenv("ENABLE_ADMIN_GUARD", "false")
+	id := uuid.New()
+	repo := &projectRepoStub{}
+	router := setupProjectsRouter(repo)
+
+	body, _ := json.Marshal([]map[string]interface{}{{"id": id.String(), "order": 0}})
+	req := httptest.NewRequest(http.MethodPatch, "/api/admin/projects/reorder", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusNoContent, rec.Code)
+}
+
 func setupProjectsRouter(repo repos.ProjectRepository) *gin.Engine {
 	handler := admin.NewProjectHandler(repo, func() {})
 	router := gin.New()
@@ -87,6 +118,10 @@ type projectRepoStub struct {
 	createErr     error
 	updateResult  models.Project
 	updateErr     error
+	lookupResult  models.Project
+	lookupErr     error
+	nextOrder     int
+	nextOrderErr  error
 	deleteErr     error
 	reorderErr    error
 	featureResult models.Project
@@ -116,6 +151,20 @@ func (p *projectRepoStub) Update(ctx context.Context, project models.Project) (m
 		return project, nil
 	}
 	return p.updateResult, nil
+}
+
+func (p *projectRepoStub) Get(ctx context.Context, id uuid.UUID) (models.Project, error) {
+	if p.lookupErr != nil {
+		return models.Project{}, p.lookupErr
+	}
+	if p.lookupResult.ID == uuid.Nil {
+		return models.Project{ID: id, Order: 7}, nil
+	}
+	return p.lookupResult, nil
+}
+
+func (p *projectRepoStub) NextOrder(ctx context.Context) (int, error) {
+	return p.nextOrder, p.nextOrderErr
 }
 
 func (p *projectRepoStub) Delete(ctx context.Context, id uuid.UUID) error {

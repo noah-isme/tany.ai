@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -10,26 +13,10 @@ import (
 
 // CORS adds Cross-Origin Resource Sharing headers to responses.
 func CORS() gin.HandlerFunc {
+	allowedOrigins := configuredOrigins()
+
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
-
-		// Build allowed origins from environment
-		allowedOrigins := []string{
-			"http://localhost:3000",
-			"http://127.0.0.1:3000",
-		}
-
-		// Add production frontend origin from environment
-		if frontendOrigin := os.Getenv("FRONTEND_ORIGIN"); frontendOrigin != "" {
-			// Support multiple origins separated by comma
-			origins := strings.Split(frontendOrigin, ",")
-			for _, o := range origins {
-				o = strings.TrimSpace(o)
-				if o != "" {
-					allowedOrigins = append(allowedOrigins, o)
-				}
-			}
-		}
 
 		// For API clients and development tools that don't send Origin
 		if origin == "" {
@@ -45,17 +32,17 @@ func CORS() gin.HandlerFunc {
 			return
 		}
 
-		// Check if origin is allowed
-		allowed := false
-		for _, allowedOrigin := range allowedOrigins {
-			if origin == allowedOrigin || strings.HasPrefix(origin, allowedOrigin) {
-				allowed = true
-				break
-			}
-		}
+		// Normalize and compare the complete origin. Prefix matching would allow
+		// attacker-controlled hosts such as https://allowed.example.evil.
+		normalizedOrigin, validOrigin := normalizeOrigin(origin)
+		allowed := validOrigin && allowedOrigins[normalizedOrigin]
 
 		if allowed {
+			// Echo the validated header value so browsers receive the exact
+			// origin serialization they sent, while comparison uses normalized
+			// scheme/host/port values.
 			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
 			c.Header("Access-Control-Allow-Credentials", "true")
@@ -71,4 +58,62 @@ func CORS() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+func configuredOrigins() map[string]bool {
+	origins := []string{
+		"http://localhost:3000",
+		"http://127.0.0.1:3000",
+	}
+	if frontendOrigin := os.Getenv("FRONTEND_ORIGIN"); frontendOrigin != "" {
+		origins = append(origins, strings.Split(frontendOrigin, ",")...)
+	}
+
+	allowed := make(map[string]bool, len(origins))
+	for _, origin := range origins {
+		if normalized, ok := normalizeOrigin(origin); ok {
+			allowed[normalized] = true
+		}
+	}
+	return allowed
+}
+
+func normalizeOrigin(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	if (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if host == "" {
+		return "", false
+	}
+	port := parsed.Port()
+	if port == "" {
+		if scheme == "http" {
+			port = "80"
+		} else {
+			port = "443"
+		}
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return "", false
+	}
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		// Keep the normalized representation stable regardless of whether the
+		// default port was written in the Origin header.
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
 }

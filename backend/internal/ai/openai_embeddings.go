@@ -18,24 +18,41 @@ const (
 
 // OpenAIEmbedding implements embedding generation via the OpenAI REST API.
 type OpenAIEmbedding struct {
-	Key      string
-	Model    string
-	Endpoint string
-	Client   *http.Client
+	Key       string
+	Model     string
+	Dimension int
+	Endpoint  string
+	Client    *http.Client
 }
 
-// NewOpenAIEmbedding constructs an embedding client using the provided API key and model.
-func NewOpenAIEmbedding(key, model string) *OpenAIEmbedding {
+// NewOpenAIEmbedding constructs an embedding client using the provided API
+// key, model, and optional output dimension. The variadic form preserves
+// compatibility with callers that rely on the historical two-argument
+// constructor while making the default request dimension explicit.
+func NewOpenAIEmbedding(key, model string, dimensions ...int) *OpenAIEmbedding {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		model = defaultOpenAIEmbeddingModel
 	}
-	return &OpenAIEmbedding{
-		Key:      strings.TrimSpace(key),
-		Model:    model,
-		Endpoint: defaultOpenAIEndpoint,
-		Client:   &http.Client{Timeout: 10 * time.Second},
+	dimension := 1536
+	if len(dimensions) > 0 && dimensions[0] > 0 {
+		dimension = dimensions[0]
 	}
+	return &OpenAIEmbedding{
+		Key:       strings.TrimSpace(key),
+		Model:     model,
+		Dimension: dimension,
+		Endpoint:  defaultOpenAIEndpoint,
+		Client:    &http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// EmbeddingDimension reports the output size expected from the provider.
+func (o *OpenAIEmbedding) EmbeddingDimension() int {
+	if o == nil {
+		return 0
+	}
+	return o.Dimension
 }
 
 // Embed creates a vector representation for the supplied text input.
@@ -46,14 +63,18 @@ func (o *OpenAIEmbedding) Embed(ctx context.Context, input string) ([]float32, e
 	if strings.TrimSpace(o.Key) == "" {
 		return nil, errors.New("OPENAI_API_KEY is required for embeddings")
 	}
+	if o.Dimension <= 0 {
+		return nil, errors.New("embedding dimension must be greater than zero")
+	}
 	input = strings.TrimSpace(input)
 	if input == "" {
 		return nil, errors.New("input text is required")
 	}
 
 	payload := map[string]any{
-		"input": input,
-		"model": o.Model,
+		"input":      input,
+		"model":      o.Model,
+		"dimensions": o.Dimension,
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {

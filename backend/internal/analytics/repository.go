@@ -52,6 +52,7 @@ type SummaryAggregate struct {
 	AvgResponseTimeMS float64 `db:"avg_response_time"`
 	SuccessRate       float64 `db:"success_rate"`
 	UniqueUsers       int     `db:"unique_users"`
+	UniqueSessions    int     `db:"unique_sessions"`
 	Conversions       int     `db:"conversions"`
 }
 
@@ -63,6 +64,7 @@ type Repository interface {
 	AggregateProviders(ctx context.Context, filter RangeFilter) ([]ProviderAggregate, error)
 	AggregateDaily(ctx context.Context, filter RangeFilter) ([]DailyAggregate, error)
 	UpsertSummary(ctx context.Context, date time.Time) error
+	DeleteBefore(ctx context.Context, cutoff time.Time) error
 }
 
 // NewRepository constructs a SQL backed analytics repository.
@@ -117,7 +119,7 @@ func (r *repository) ListEvents(ctx context.Context, filter EventFilter) ([]mode
 		addFilter("timestamp >= $%d", filter.Start)
 	}
 	if !filter.End.IsZero() {
-		addFilter("timestamp <= $%d", filter.End)
+		addFilter("timestamp < $%d", filter.End)
 	}
 	if filter.Source != "" {
 		addFilter("source = $%d", filter.Source)
@@ -160,7 +162,8 @@ func (r *repository) AggregateRange(ctx context.Context, filter RangeFilter) (Su
     COUNT(*) FILTER (WHERE event_type = 'chat') AS total_chats,
     COALESCE(AVG(duration_ms) FILTER (WHERE event_type = 'chat'), 0) AS avg_response_time,
     COALESCE(AVG(CASE WHEN success THEN 1 ELSE 0 END) FILTER (WHERE event_type = 'chat'), 0) AS success_rate,
-    COALESCE(COUNT(DISTINCT metadata->>'chat_id') FILTER (WHERE event_type = 'chat'), 0) AS unique_users,
+    COALESCE(COUNT(DISTINCT NULLIF(metadata->>'user_id', '')) FILTER (WHERE event_type = 'chat'), 0) AS unique_users,
+    COALESCE(COUNT(DISTINCT COALESCE(NULLIF(metadata->>'session_id', ''), NULLIF(metadata->>'chat_id', ''))) FILTER (WHERE event_type = 'chat'), 0) AS unique_sessions,
     COUNT(*) FILTER (WHERE event_type = 'lead') AS conversions
 FROM analytics_events
 WHERE 1=1`
@@ -178,7 +181,7 @@ WHERE 1=1`
 		add("timestamp >= $%d", filter.Start)
 	}
 	if !filter.End.IsZero() {
-		add("timestamp <= $%d", filter.End)
+		add("timestamp < $%d", filter.End)
 	}
 	if filter.Source != "" {
 		add("source = $%d", filter.Source)
@@ -215,7 +218,7 @@ WHERE event_type = 'chat'`
 		add("timestamp >= $%d", filter.Start)
 	}
 	if !filter.End.IsZero() {
-		add("timestamp <= $%d", filter.End)
+		add("timestamp < $%d", filter.End)
 	}
 	if filter.Source != "" {
 		add("source = $%d", filter.Source)
@@ -254,7 +257,7 @@ WHERE 1=1`
 		add("timestamp >= $%d", filter.Start)
 	}
 	if !filter.End.IsZero() {
-		add("timestamp <= $%d", filter.End)
+		add("timestamp < $%d", filter.End)
 	}
 	if filter.Source != "" {
 		add("source = $%d", filter.Source)
@@ -288,7 +291,8 @@ func (r *repository) UpsertSummary(ctx context.Context, date time.Time) error {
         COUNT(*) FILTER (WHERE event_type = 'chat') AS total_chats,
         COALESCE(AVG(duration_ms) FILTER (WHERE event_type = 'chat'), 0) AS avg_response_time,
         COALESCE(AVG(CASE WHEN success THEN 1 ELSE 0 END) FILTER (WHERE event_type = 'chat'), 0) AS success_rate,
-        COALESCE(COUNT(DISTINCT metadata->>'chat_id') FILTER (WHERE event_type = 'chat'), 0) AS unique_users,
+        COALESCE(COUNT(DISTINCT NULLIF(metadata->>'user_id', '')) FILTER (WHERE event_type = 'chat'), 0) AS unique_users,
+        COALESCE(COUNT(DISTINCT COALESCE(NULLIF(metadata->>'session_id', ''), NULLIF(metadata->>'chat_id', ''))) FILTER (WHERE event_type = 'chat'), 0) AS unique_sessions,
         COUNT(*) FILTER (WHERE event_type = 'lead') AS conversions,
         COALESCE(
             (
@@ -303,8 +307,8 @@ func (r *repository) UpsertSummary(ctx context.Context, date time.Time) error {
     WHERE DATE_TRUNC('day', timestamp)::date = $1::date
     GROUP BY day
 )
-INSERT INTO analytics_summary (date, total_chats, avg_response_time, success_rate, unique_users, conversions, provider_breakdown)
-SELECT day, total_chats, avg_response_time, success_rate, unique_users, conversions, provider_breakdown
+INSERT INTO analytics_summary (date, total_chats, avg_response_time, success_rate, unique_users, unique_sessions, conversions, provider_breakdown)
+SELECT day, total_chats, avg_response_time, success_rate, unique_users, unique_sessions, conversions, provider_breakdown
 FROM agg
 ON CONFLICT (date)
 DO UPDATE SET
@@ -312,6 +316,7 @@ DO UPDATE SET
     avg_response_time = EXCLUDED.avg_response_time,
     success_rate = EXCLUDED.success_rate,
     unique_users = EXCLUDED.unique_users,
+    unique_sessions = EXCLUDED.unique_sessions,
     conversions = EXCLUDED.conversions,
     provider_breakdown = EXCLUDED.provider_breakdown,
     updated_at = NOW();`
@@ -323,4 +328,26 @@ DO UPDATE SET
 		return err
 	}
 	return nil
+}
+
+// DeleteBefore removes event data older than the configured retention cutoff.
+// Daily summaries use the same date boundary and are kept for the cutoff day
+// so a partial retention window cannot leave a misleading daily aggregate.
+func (r *repository) DeleteBefore(ctx context.Context, cutoff time.Time) error {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	rollback := func(err error) error {
+		_ = tx.Rollback()
+		return err
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM analytics_events WHERE timestamp < $1`, cutoff); err != nil {
+		return rollback(err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM analytics_summary WHERE date < $1::date`, cutoff); err != nil {
+		return rollback(err)
+	}
+	return tx.Commit()
 }

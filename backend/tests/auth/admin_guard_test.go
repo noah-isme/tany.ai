@@ -75,6 +75,23 @@ func TestAdminRoutesAllowAdmin(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+func TestServerDoesNotTrustForwardedClientIPByDefault(t *testing.T) {
+	srv, _, cleanup := newTestServer(t)
+	t.Cleanup(cleanup)
+
+	srv.Engine().GET("/test-client-ip", func(c *gin.Context) {
+		c.String(http.StatusOK, c.ClientIP())
+	})
+	req := httptest.NewRequest(http.MethodGet, "/test-client-ip", nil)
+	req.RemoteAddr = "203.0.113.10:1234"
+	req.Header.Set("X-Forwarded-For", "198.51.100.20")
+	rec := httptest.NewRecorder()
+	srv.Engine().ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "203.0.113.10", rec.Body.String())
+}
+
 func newTestServer(t *testing.T) (*server.Server, *appauth.TokenService, func()) {
 	t.Helper()
 

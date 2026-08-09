@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AnalyticsFilter,
@@ -56,14 +56,13 @@ type FetchState = {
   leads: PaginatedResponse<AnalyticsEvent>;
 };
 
-function toISODate(value: string): string {
+function toAnalyticsDate(value: string): string {
   if (!value) {
     return "";
   }
-  if (value.includes("T")) {
-    return value;
-  }
-  return new Date(`${value}T00:00:00Z`).toISOString();
+  // Keep date inputs date-only. The API treats `to=YYYY-MM-DD` as the next
+  // day's exclusive boundary, so the selected day is not truncated at 00:00.
+  return value;
 }
 
 function formatPercent(value: number): string {
@@ -101,7 +100,7 @@ export function AnalyticsDashboard({
   });
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
-  const [initialLoad, setInitialLoad] = useState(true);
+  const initialLoad = useRef(true);
 
   const providerOptions = useMemo(
     () => Object.keys(state.summary?.providerBreakdown ?? {}),
@@ -127,8 +126,8 @@ export function AnalyticsDashboard({
     setLoading(true);
     try {
       const request: AnalyticsFilter = {
-        from: toISODate(filters.from),
-        to: toISODate(filters.to),
+        from: toAnalyticsDate(filters.from),
+        to: toAnalyticsDate(filters.to),
         provider: filters.provider || undefined,
         source: filters.source || undefined,
       };
@@ -145,12 +144,12 @@ export function AnalyticsDashboard({
   }, [filters]);
 
   useEffect(() => {
-    if (initialLoad) {
-      setInitialLoad(false);
+    if (initialLoad.current) {
+      initialLoad.current = false;
       return;
     }
     void refresh();
-  }, [refresh, initialLoad]);
+  }, [refresh]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -211,7 +210,8 @@ export function AnalyticsDashboard({
             <p className="text-xs uppercase tracking-[0.35em] text-slate-400">Konversi</p>
             <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-slate-100">{summaryMetrics.conversions}</p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Conversion rate {formatPercent(summaryMetrics.conversionRate)} · {summaryMetrics.uniqueUsers} pengunjung unik
+              Conversion rate {formatPercent(summaryMetrics.conversionRate)} · {summaryMetrics.uniqueSessions} sesi chat
+              {summaryMetrics.uniqueUsers > 0 ? ` · ${summaryMetrics.uniqueUsers} pengguna teridentifikasi` : ""}
             </p>
           </div>
         </div>

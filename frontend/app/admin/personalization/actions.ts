@@ -7,15 +7,16 @@ import {
   resetPersonalization,
   updatePersonalizationWeight,
 } from "@/lib/admin-api";
+import type { BackgroundJob } from "@/lib/admin-api";
 import { ApiError, isApiError } from "@/lib/api-client";
 import { type ActionResult } from "@/lib/action-result";
 
-export async function reindexPersonalizationAction(): Promise<ActionResult<{ indexed: number }>> {
+export async function reindexPersonalizationAction(): Promise<ActionResult<BackgroundJob>> {
   try {
     const result = await reindexPersonalization();
     revalidatePath("/admin/personalization");
     revalidatePath("/admin");
-    return { success: true, data: result, message: "Embedding diperbarui." };
+    return { success: true, data: result, message: "Reindex embedding dijadwalkan." };
   } catch (error) {
     return normalizePersonalizationError(error, "Gagal melakukan reindex personalisasi.");
   }

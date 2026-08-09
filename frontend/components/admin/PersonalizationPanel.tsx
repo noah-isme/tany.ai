@@ -3,6 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 
 import { useToast } from "@/components/admin/ToastProvider";
+import type { BackgroundJob } from "@/lib/admin-api";
 import type { ActionResult } from "@/lib/action-result";
 import type { PersonalizationSummary } from "@/lib/types/admin";
 import { Button } from "./ui/button";
@@ -10,7 +11,7 @@ import { Button } from "./ui/button";
 export type PersonalizationPanelProps = {
   summary: PersonalizationSummary;
   updateWeight: (weight: number) => Promise<ActionResult<number>>;
-  reindex: () => Promise<ActionResult<{ indexed: number }>>;
+  reindex: () => Promise<ActionResult<BackgroundJob>>;
   reset: () => Promise<ActionResult<null>>;
 };
 
@@ -46,7 +47,7 @@ export function PersonalizationPanel({ summary, updateWeight, reindex, reset }: 
       if (result.success) {
         toast({
           type: "success",
-          message: result.message ?? `Menjadwalkan ${result.data?.indexed ?? 0} embedding untuk diperbarui.`,
+          message: result.message ?? `Reindex embedding dijadwalkan (job ${result.data.jobId}).`,
         });
       } else {
         toast({ type: "error", message: result.error ?? "Tidak dapat memproses reindex." });

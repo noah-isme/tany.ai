@@ -15,6 +15,7 @@ import {
 } from "./utils/auth";
 
 test("admin skill management flow", async ({ page }) => {
+  test.skip(!process.env.E2E_ADMIN_PASSWORD, "E2E_ADMIN_PASSWORD is required for admin e2e tests");
   const loginResponse = await page.goto("/login");
   if (loginResponse?.status() === 404) {
     await page.waitForTimeout(2000);
@@ -23,7 +24,11 @@ test("admin skill management flow", async ({ page }) => {
   await page.waitForSelector('input[name="email"]');
   await expect(page.getByRole("button", { name: "Masuk" })).toBeVisible();
 
-  const token = await authenticateAdmin(page, "admin@example.com", "Password123!");
+  const token = await authenticateAdmin(
+    page,
+    process.env.E2E_ADMIN_EMAIL ?? "admin@example.com",
+    process.env.E2E_ADMIN_PASSWORD!,
+  );
 
   await page.goto("/admin/skills");
   const main = page.locator("#admin-main");

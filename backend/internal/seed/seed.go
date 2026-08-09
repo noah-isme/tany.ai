@@ -2,8 +2,10 @@ package seed
 
 import (
 	"context"
+	"database/sql"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -83,11 +85,10 @@ type leadSeed struct {
 }
 
 type adminUserSeed struct {
-	ID       string `json:"id"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Name  string `json:"name"`
+	Role  string `json:"role"`
 }
 
 type projectSeedFile struct {
@@ -337,29 +338,39 @@ ON CONFLICT (id) DO UPDATE SET
 }
 
 func seedAdminUser(ctx context.Context, tx *sqlx.Tx, admin adminUserSeed) error {
-	hashed, err := auth.HashPassword(admin.Password)
+	var existingID string
+	err := tx.GetContext(ctx, &existingID, `
+SELECT id
+FROM users
+WHERE id = $1 OR LOWER(email) = LOWER($2)
+LIMIT 1
+`, admin.ID, admin.Email)
+	if err == nil {
+		// Seeding must never reset a credential that an operator has already
+		// provisioned. Keep the existing account and only make sure its seed role
+		// remains present.
+		_, err = tx.ExecContext(ctx, `INSERT INTO user_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING`, existingID, admin.Role)
+		return err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("look up bootstrap admin: %w", err)
+	}
+
+	bootstrapPassword := strings.TrimSpace(os.Getenv("ADMIN_BOOTSTRAP_PASSWORD"))
+	if bootstrapPassword == "" {
+		return errors.New("ADMIN_BOOTSTRAP_PASSWORD is required to create the initial admin user")
+	}
+	hashed, err := auth.HashPassword(bootstrapPassword)
 	if err != nil {
-		return fmt.Errorf("hash admin password: %w", err)
+		return fmt.Errorf("hash bootstrap admin password: %w", err)
 	}
 
-	params := map[string]interface{}{
-		"id":            admin.ID,
-		"email":         admin.Email,
-		"password_hash": hashed,
-		"name":          admin.Name,
-	}
-
-	query := `
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO users (id, email, password_hash, name)
-VALUES (:id, LOWER(:email), :password_hash, :name)
-ON CONFLICT (id) DO UPDATE SET
-        email = EXCLUDED.email,
-        password_hash = EXCLUDED.password_hash,
-        name = EXCLUDED.name,
-        updated_at = NOW();
-`
-
-	if _, err := tx.NamedExecContext(ctx, query, params); err != nil {
+VALUES ($1, LOWER($2), $3, $4)
+ON CONFLICT DO NOTHING
+`, admin.ID, admin.Email, hashed, admin.Name)
+	if err != nil {
 		return err
 	}
 

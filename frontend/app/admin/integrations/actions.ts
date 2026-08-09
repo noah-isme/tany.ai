@@ -2,19 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 
-import { setExternalItemVisibility, syncExternalSource } from "@/lib/admin-api";
+import { setExternalItemVisibility, syncExternalSource, type BackgroundJob } from "@/lib/admin-api";
 import { ApiError, isApiError } from "@/lib/api-client";
 import { type ActionResult } from "@/lib/action-result";
 import type { ExternalItem } from "@/lib/types/admin";
 
 export async function syncExternalSourceAction(
   id: string,
-): Promise<ActionResult<{ itemsUpserted: number; message?: string }>> {
+): Promise<ActionResult<BackgroundJob>> {
   try {
     const result = await syncExternalSource(id);
     revalidatePath("/admin/integrations");
     revalidatePath("/admin");
-    return { success: true, data: result, message: result.message ?? "Sinkronisasi selesai." };
+    return { success: true, data: result, message: "Sinkronisasi dijadwalkan." };
   } catch (error) {
     return normalizeIntegrationError(error, "Gagal sinkronisasi sumber.");
   }

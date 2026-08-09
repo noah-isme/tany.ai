@@ -21,6 +21,12 @@ type Provider interface {
 	Embed(ctx context.Context, input string) ([]float32, error)
 }
 
+// DimensionProvider exposes a provider's configured output dimension when it
+// can be known before making a request.
+type DimensionProvider interface {
+	EmbeddingDimension() int
+}
+
 // ErrProviderMissing indicates an embedding provider was not configured.
 var ErrProviderMissing = errors.New("embedding provider is not configured")
 
@@ -97,14 +103,16 @@ func NewService(ctx context.Context, repo Repository, provider Provider, opts Op
 	if opts.CacheTTL <= 0 {
 		opts.CacheTTL = 24 * time.Hour
 	}
-	if opts.DefaultWeight <= 0 {
-		opts.DefaultWeight = 0.65
-	}
 	if opts.MinScore <= 0 {
 		opts.MinScore = 0.45
 	}
 	if opts.MaxSnippets <= 0 {
 		opts.MaxSnippets = 5
+	}
+	if dimensionProvider, ok := provider.(DimensionProvider); ok {
+		if dimension := dimensionProvider.EmbeddingDimension(); dimension > 0 && dimension != opts.Dimension {
+			return nil, fmt.Errorf("embedding provider dimension mismatch: configured %d, provider %d", opts.Dimension, dimension)
+		}
 	}
 
 	cfg, err := repo.LoadConfig(ctx)
@@ -112,9 +120,6 @@ func NewService(ctx context.Context, repo Repository, provider Provider, opts Op
 		return nil, err
 	}
 	weight := clampWeight(cfg.Weight)
-	if weight == 0 {
-		weight = clampWeight(opts.DefaultWeight)
-	}
 
 	service := &Service{
 		repo:         repo,
@@ -212,6 +217,9 @@ func (s *Service) Reset(ctx context.Context) error {
 }
 
 // Reindex rebuilds embeddings using the provided knowledge base snapshot.
+// Vectors are generated in a detached batch and are only made visible after
+// the repository commits the complete replacement atomically. A failed run is
+// therefore safe to retry without first losing the existing index.
 func (s *Service) Reindex(ctx context.Context, base kb.KnowledgeBase) (int, error) {
 	if s.provider == nil {
 		return 0, ErrProviderMissing
@@ -220,15 +228,14 @@ func (s *Service) Reindex(ctx context.Context, base kb.KnowledgeBase) (int, erro
 	if len(entries) == 0 {
 		return 0, errors.New("no content available for embeddings")
 	}
-	if err := s.repo.DeleteAll(ctx); err != nil {
-		return 0, err
-	}
-
-	created := 0
+	generated := make([]models.Embedding, 0, len(entries))
 	for _, entry := range entries {
 		vector, err := s.provider.Embed(ctx, entry.Content)
 		if err != nil {
-			return created, fmt.Errorf("generate embedding for %s: %w", entry.Kind, err)
+			return 0, fmt.Errorf("generate embedding for %s: %w", entry.Kind, err)
+		}
+		if len(vector) != s.dimension {
+			return 0, fmt.Errorf("embedding dimension mismatch: expected %d got %d", s.dimension, len(vector))
 		}
 		metadata := models.JSONB(entry.Metadata)
 		if metadata == nil {
@@ -242,11 +249,13 @@ func (s *Service) Reindex(ctx context.Context, base kb.KnowledgeBase) (int, erro
 			Vector:   vector,
 			Metadata: metadata,
 		}
-		if err := s.repo.Upsert(ctx, embedding); err != nil {
-			return created, err
-		}
-		created++
+		generated = append(generated, embedding)
 	}
+
+	if err := s.repo.ReplaceAll(ctx, generated); err != nil {
+		return 0, err
+	}
+	created := len(generated)
 
 	now := time.Now().UTC()
 	s.mu.Lock()
@@ -288,6 +297,9 @@ func (s *Service) Personalize(ctx context.Context, question string) (Personaliza
 	vector, err := s.provider.Embed(ctx, question)
 	if err != nil {
 		return result, err
+	}
+	if len(vector) != s.dimension {
+		return result, fmt.Errorf("embedding dimension mismatch: expected %d got %d", s.dimension, len(vector))
 	}
 
 	matches, err := s.repo.Similar(ctx, vector, s.maxSnippets, s.minScore, nil)

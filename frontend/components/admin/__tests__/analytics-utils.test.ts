@@ -11,6 +11,7 @@ describe("analytics utils", () => {
     avgResponseTime: 150,
     successRate: 0.85,
     uniqueUsers: 8,
+    uniqueSessions: 11,
     conversions: 4,
     providerBreakdown: {
       gemini: {
@@ -49,6 +50,7 @@ describe("analytics utils", () => {
     expect(metrics.successRate).toBeCloseTo(0.85);
     expect(metrics.conversionRate).toBeCloseTo(0.2);
     expect(metrics.uniqueUsers).toBe(8);
+    expect(metrics.uniqueSessions).toBe(11);
   });
 
   it("builds daily chart data with percentage conversion", () => {

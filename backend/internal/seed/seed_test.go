@@ -2,6 +2,7 @@ package seed
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 func TestSeederUsesEmbeddedData(t *testing.T) {
 	t.Setenv("SEED_DATA_PATH", "")
+	t.Setenv("ADMIN_BOOTSTRAP_PASSWORD", "a-long-bootstrap-secret")
 	payload := mustLoadPayload(t, defaultDataFS)
 
 	dbx, mock := setupSeederMock(t, payload)
@@ -29,6 +31,7 @@ func TestSeederHonorsSeedDataPathOverride(t *testing.T) {
 	tmp := t.TempDir()
 	copySeedFiles(t, tmp)
 	t.Setenv("SEED_DATA_PATH", tmp)
+	t.Setenv("ADMIN_BOOTSTRAP_PASSWORD", "a-long-bootstrap-secret")
 
 	payload := mustLoadPayload(t, os.DirFS(tmp))
 
@@ -78,6 +81,10 @@ func setupSeederMock(t *testing.T, payload seedPayload) (*sqlx.DB, sqlmock.Sqlmo
 			WillReturnResult(sqlmock.NewResult(0, 1))
 	}
 
+	mock.ExpectQuery("SELECT id").
+		WithArgs(payload.Admin.ID, payload.Admin.Email).
+		WillReturnError(sql.ErrNoRows)
+
 	mock.ExpectExec("INSERT INTO users").
 		WithArgs(payload.Admin.ID, payload.Admin.Email, sqlmock.AnyArg(), payload.Admin.Name).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -89,6 +96,35 @@ func setupSeederMock(t *testing.T, payload seedPayload) (*sqlx.DB, sqlmock.Sqlmo
 	mock.ExpectCommit()
 
 	return sqlx.NewDb(db, "sqlmock"), mock
+}
+
+func TestSeedAdminUserDoesNotResetExistingPassword(t *testing.T) {
+	t.Setenv("ADMIN_BOOTSTRAP_PASSWORD", "a-different-secret")
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	existingID := "77777777-1111-1111-1111-111111111111"
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT id").
+		WithArgs("66666666-1111-1111-1111-111111111111", "admin@example.com").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(existingID))
+	mock.ExpectExec("INSERT INTO user_roles").
+		WithArgs(existingID, "admin").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	tx, err := sqlx.NewDb(db, "sqlmock").BeginTxx(context.Background(), nil)
+	require.NoError(t, err)
+	err = seedAdminUser(context.Background(), tx, adminUserSeed{
+		ID:    "66666666-1111-1111-1111-111111111111",
+		Email: "admin@example.com",
+		Name:  "Admin",
+		Role:  "admin",
+	})
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func mustLoadPayload(t *testing.T, fsys fs.FS) seedPayload {

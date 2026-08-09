@@ -9,14 +9,14 @@ export const dynamic = "force-dynamic";
 
 export default async function AnalyticsPage() {
   const now = new Date();
-  const from = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
-  const fromISO = from.toISOString();
-  const toISO = now.toISOString();
+  const toDate = now.toISOString().slice(0, 10);
+  const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6));
+  const fromDate = from.toISOString().slice(0, 10);
 
   const [summary, events, leads] = await Promise.all([
-    fetchAnalyticsSummary({ from: fromISO, to: toISO }),
-    fetchAnalyticsEvents({ from: fromISO, to: toISO, limit: 25, page: 1 }),
-    fetchAnalyticsLeads({ from: fromISO, to: toISO, limit: 25, page: 1 }),
+    fetchAnalyticsSummary({ from: fromDate, to: toDate }),
+    fetchAnalyticsEvents({ from: fromDate, to: toDate, limit: 25, page: 1 }),
+    fetchAnalyticsLeads({ from: fromDate, to: toDate, limit: 25, page: 1 }),
   ]);
 
   return (
@@ -24,7 +24,7 @@ export default async function AnalyticsPage() {
       initialSummary={summary}
       initialEvents={events}
       initialLeads={leads}
-      defaultRange={{ from: fromISO, to: toISO }}
+    defaultRange={{ from: fromDate, to: toDate }}
     />
   );
 }
