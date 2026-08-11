@@ -1,162 +1,142 @@
-# tany.ai · v1.3.0 Stable Release
+# tany.ai 🤖
 
-[![CI](https://github.com/tanydotai/tanyai/actions/workflows/ci.yml/badge.svg)](https://github.com/tanydotai/tanyai/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/badge/coverage-automated-green.svg)](./docs/ARCHITECTURE.md#ci--cicd-pipeline)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
+[![CI Status](https://img.shields.io/github/actions/workflow/status/tanydotai/tanyai/ci.yml?branch=main&label=CI&logo=github)](https://github.com/tanydotai/tanyai/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Version](https://img.shields.io/badge/version-v1.3.0-success.svg)](#)
 
-**tany.ai** adalah platform chat assistant yang menggunakan data pribadi Anda (profil, layanan, proyek) sebagai knowledge base untuk menjawab calon klien secara kontekstual. Rangkaian PR-1 s.d. PR-12 melengkapi analitik, integrasi eksternal, hingga personalisasi AI; dokumen ini menandai rilis stabil *v1.3.0*.
+**tany.ai** is an AI-powered personal representative platform (v1.3.0). It creates a contextual AI chat assistant grounded in the owner's knowledge base, encompassing their profile, skills, services, projects, and external articles (e.g., from noahis.me).
 
 ---
 
-## 📦 Struktur Monorepo
+## 🛠 Tech Stack
 
+- **Backend**: Go 1.24, Gin, sqlx, PostgreSQL (with `pgvector`), deployed on [Leapcell](https://leapcell.io)
+- **Frontend**: Next.js 16, React 19, Tailwind CSS v4, framer-motion, deployed on [Vercel](https://vercel.com)
+- **AI**: Google Gemini (chat), OpenAI `text-embedding-3-large` (embeddings)
+- **Storage**: Supabase Storage or AWS S3
+- **CI/CD**: GitHub Actions
+
+## ✨ Key Features
+
+1. **Public AI Chat**: A GPT-style conversational interface grounded in your personal knowledge base. The prompt builder seamlessly assembles context from your profile, services, projects, and external articles. Supports Gemini and Leapcell AI providers.
+2. **Admin CMS**: Full CRUD operations for your profile, skills, services, and projects. Features include drag-and-drop reordering, visibility toggles, featured flags, and image uploading.
+3. **AI Personalization**: Leverages `pgvector` embeddings (1536-dim) for semantic memory and contextual understanding. Features configurable personalization weights and an admin panel for reindexing/resetting vectors.
+4. **External Content Sync**: Automatically syncs content from external sources (e.g., noahis.me) via GitHub Actions cron jobs. Respects `robots.txt`, `ETag`, and `Last-Modified`. A domain allowlist is in place to prevent SSRF.
+5. **Analytics Dashboard**: Real-time insights into chat metrics, latency tracking, and lead conversions, visualized with Recharts. Includes automated retention cleanup.
+6. **Security**: Hardened with JWT access/refresh tokens, HttpOnly cookies, Backend-for-Frontend (BFF) pattern, CSP headers, rate limiting, and strict CORS enforcement.
+
+## 📂 Monorepo Structure
+
+```text
+tany.ai/
+├── backend/          # Go API server (Gin, sqlx, PostgreSQL)
+│   ├── cmd/api/      # Main API entry point
+│   ├── cmd/migrate/  # Database migration runner
+│   ├── cmd/seed/     # Initial data seeder
+│   ├── cmd/external-sync/ # External content sync CLI
+│   ├── internal/     # Core business logic packages
+│   └── migrations/   # SQL migration files
+├── frontend/         # Next.js application
+│   ├── app/          # App Router pages and API routes
+│   ├── components/   # Reusable React components
+│   └── lib/          # Utilities, API clients, and TypeScript types
+└── docs/             # Architecture, guides, and ADRs
 ```
-/apps/api   → modul Go (folder `backend/`) berisi server Gin, repositori, dan middleware.
-/apps/web   → aplikasi Next.js (folder `frontend/`) untuk chat publik & panel admin.
-/internal/* → paket Go bersama: config, auth, services (knowledge base, prompt, storage).
-/docs       → dokumentasi arsitektur, panduan admin, dan panduan deployment.
-```
 
----
+## 📋 Prerequisites
 
-## 🚀 Fitur Utama
+Before you begin, ensure you have the following installed:
+- [Go](https://go.dev/) ≥ 1.24
+- [Node.js](https://nodejs.org/) ≥ 20
+- [PostgreSQL](https://www.postgresql.org/) 16+ (must include the `pgvector` extension for personalization)
+- `npm`
 
-- **Admin CRUD lengkap** – Panel Next.js untuk mengelola profil, skill, layanan, dan proyek dengan aksi drag & drop, toggle, reorder, dan fitur featured yang langsung menginvalasi cache knowledge base melalui API Gin.【F:backend/internal/server/server.go†L30-L109】【F:frontend/components/admin/ServicesManager.tsx†L1-L207】
-- **Chat berbasis knowledge base dinamis** – Endpoint `/api/v1/chat` merakit prompt grounded dari database, menyimpan riwayat percakapan, dan antarmuka chat web langsung menampilkan snippet layanan terbaru.【F:backend/internal/handlers/chat_handler.go†L22-L205】【F:backend/internal/services/prompt/builder.go†L1-L205】【F:frontend/components/chat/ChatWindow.tsx†L1-L196】
-- **Integrasi portofolio eksternal noahis.me** – CLI dan UI admin dapat menyinkronkan proyek, layanan, dan artikel terbaru dari noahis.me secara otomatis maupun manual, lengkap dengan toggle visibilitas real-time dan sanitasi konten.【F:backend/cmd/external-sync/main.go†L73-L170】【F:backend/internal/services/ingest/service.go†L96-L211】【F:frontend/components/admin/ExternalIntegrationView.tsx†L1-L200】
-- **Prompt builder dengan konteks eksternal** – Builder menyusun blok "Portofolio unggulan" dan "Update terbaru" dari gabungan data internal + eksternal sehingga AI merespons dengan referensi yang relevan.【F:backend/internal/services/prompt/builder.go†L71-L205】【F:backend/internal/services/kb/aggregator.go†L204-L303】
-- **AI personalization & semantic memory** – pgvector menyimpan embedding profil, layanan, proyek, dan tulisan eksternal; chat handler otomatis menambahkan instruksi persona sehingga gaya jawab konsisten dengan tone penulis.【F:backend/migrations/202503150000_add_embeddings.up.sql†L1-L44】【F:backend/internal/embedding/service.go†L1-L280】【F:backend/internal/handlers/chat_handler.go†L27-L206】【F:backend/internal/services/prompt/personalization.go†L1-L49】
-- **Upload & Storage terproteksi** – Admin dapat mengunggah avatar/gambar proyek ke Supabase/S3 dengan validasi MIME, sanitasi SVG, rate limit, dan logging rinci.【F:backend/internal/handlers/admin/uploads.go†L21-L214】【F:backend/internal/storage/factory.go†L9-L63】
-- **Autentikasi & otorisasi** – JWT access/refresh token dengan cookie aman, middleware role-guard admin, rate limiter login/upload/chat, serta middleware Next.js untuk proteksi route.【F:backend/internal/auth/jwt.go†L16-L137】【F:frontend/middleware.ts†L1-L60】【F:backend/internal/server/server.go†L58-L108】
-- **Operasi admin yang tahan kegagalan** – Reindex dan external sync berjalan sebagai background job dengan status, mutual exclusion, dan reindex embedding atomik; analytics memiliki retensi otomatis.【F:backend/internal/jobs/manager.go†L1-L153】【F:backend/internal/embedding/repository.go†L84-L143】【F:backend/internal/analytics/service.go†L90-L147】
-- **Keamanan & observabilitas produksi** – Header keamanan default, Content Security Policy, redirect HTTPS di middleware Next.js, structured JSON logging, dan panic recovery pada API.【F:backend/internal/middleware/security.go†L1-L15】【F:frontend/next.config.ts†L3-L52】【F:backend/internal/middleware/logger.go†L1-L23】【F:backend/internal/middleware/recover.go†L1-L19】
-- **CI/CD otomatis** – Workflow GitHub Actions menjalankan lint, unit test, build, dan Playwright e2e untuk backend dan frontend di setiap push/PR, plus workflow terjadwal untuk sinkronisasi sumber eksternal.【F:.github/workflows/ci.yml†L1-L88】【F:.github/workflows/external-sync.yml†L1-L83】
+## 🚀 Quickstart
 
----
-
-## 🛠️ Quickstart Developer
-
-1. Pastikan dependensi Go (≥1.24) dan Node.js (≥20) terpasang, kemudian install paket frontend: `npm install --prefix frontend`.
-2. Salin variabel contoh lalu sesuaikan kredensial Postgres & storage: `cp backend/.env.example backend/.env`.
-3. Jalankan migrasi & seed: `make migrate` lalu `ADMIN_BOOTSTRAP_PASSWORD='<password-kuat-sekali-pakai>' make seed`.
-4. Mulai seluruh stack lokal:
+1. **Clone and Install**
    ```bash
-   make dev
-   # buka http://localhost:3000 untuk frontend & http://localhost:8080 untuk API
-   ```
-5. Masuk menggunakan email admin yang dibuat saat provisioning dan password bootstrap yang disimpan di secret manager. Seeder hanya membuat password pada akun baru dan tidak pernah menimpa password yang sudah ada.
-
-## 🚢 Deployment ke Server
-
-### Persiapan
-
-1. Siapkan server dengan:
-   - PostgreSQL (≥15)
-   - Node.js (≥20)
-   - Go (≥1.24)
-   - Nginx sebagai reverse proxy
-
-2. Setup environment variables:
-   ```bash
-   # Clone repository
    git clone https://github.com/tanydotai/tanyai.git
    cd tanyai
+   npm install --prefix frontend
+   ```
 
-   # Setup backend environment
+2. **Configure Environment**
+   ```bash
    cp backend/.env.example backend/.env
-   # Edit backend/.env sesuai konfigurasi production
    ```
+   *Edit `backend/.env` to configure your PostgreSQL URL, `JWT_SECRET` (32+ chars), storage credentials (Supabase/S3), and `GOOGLE_GENAI_API_KEY`.*
 
-3. Konfigurasi AI Provider:
+3. **Set up the Database**
    ```bash
-   # Untuk Google Gemini
-   AI_PROVIDER=gemini
-   GEMINI_MODEL=gemini-2.5-flash  # atau gemini-2.5-pro
-   GOOGLE_GENAI_API_KEY=your-key-here
-
-   # Untuk Leapcell
-   AI_PROVIDER=leapcell
-   LEAPCELL_API_KEY=your-key-here
-   LEAPCELL_PROJECT_ID=your-project-id
-   LEAPCELL_TABLE_ID=your-table-id
+   make migrate
+   ADMIN_BOOTSTRAP_PASSWORD='<strong-password>' make seed
    ```
 
-### Build & Run
-
-1. Frontend:
+4. **Start Development Servers**
    ```bash
-   cd frontend
-   npm install
-   npm run build
-   npm run start      # Atau gunakan PM2: pm2 start npm --name "tanyai-web" -- start
+   make dev
    ```
+   - **Frontend**: [http://localhost:3000](http://localhost:3000)
+   - **Backend**: [http://localhost:8080](http://localhost:8080)
 
-2. Backend:
-   ```bash
-   cd backend
-   make migrate       # Jalankan migrasi database
-   make seed         # Opsional: seed data awal
-   make build        # Build binary
-   ./tmp/main       # Atau gunakan systemd untuk menjalankan service
-   ```
+5. **Access the Admin Panel**
+   Log in at [http://localhost:3000/login](http://localhost:3000/login) using the admin email and your chosen bootstrap password.
 
-3. Setup Nginx:
-   ```nginx
-   # /etc/nginx/sites-available/tanyai
-   server {
-      listen 80;
-      server_name your-domain.com;
+## 🧰 Available Commands
 
-      # Frontend
-      location / {
-          proxy_pass http://localhost:3000;
-          proxy_set_header Host $host;
-          proxy_set_header X-Real-IP $remote_addr;
-      }
+Run these commands from the root directory using the `Makefile`:
 
-      # Backend API
-      location /api {
-          proxy_pass http://localhost:8080;
-          proxy_set_header Host $host;
-          proxy_set_header X-Real-IP $remote_addr;
-      }
-   }
-   ```
+| Command | Description |
+|---|---|
+| `make dev` | Start both backend and frontend development servers |
+| `make api` | Start backend server only |
+| `make web` | Start frontend server only |
+| `make migrate` | Run database migrations |
+| `make seed` | Seed sample data to the database |
+| `make backend-test` | Run Go backend tests |
+| `make frontend-test` | Run frontend tests |
+| `make frontend-lint` | Lint the frontend code |
+| `make backend-build` | Build the backend binary |
+| `make frontend-build` | Build the frontend application |
+| `make external-sync` | Run the external content sync CLI |
 
-4. Enable HTTPS dengan Certbot:
-   ```bash
-   certbot --nginx -d your-domain.com
-   ```
+## 🌐 Deployment
 
-### Monitoring & Maintenance
+- **Backend**: Designed for [Leapcell](https://leapcell.io) or any Go-compatible PaaS. Set all environment variables defined in `backend/.env.example`.
+- **Frontend**: Optimized for [Vercel](https://vercel.com). Ensure `NEXT_PUBLIC_API_URL` and `JWT_SECRET` are configured.
+- *For detailed deployment instructions, refer to [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and [`docs/DEPLOYMENT_CHECKLIST.md`](docs/DEPLOYMENT_CHECKLIST.md).*
 
-- Setup logging dengan systemd untuk backend
-- Gunakan PM2 untuk monitoring frontend
-- Backup database secara berkala
-- Monitor rate limits dan penggunaan storage
+## 🔒 Environment Variables
 
-Panduan lebih rinci tersedia di dokumen berikut:
+- **Backend Requires**: `POSTGRES_URL`, `JWT_SECRET`, `STORAGE_DRIVER` + storage credentials, `AI_PROVIDER` + API key.
+- **Frontend Requires**: `NEXT_PUBLIC_API_URL`, `JWT_SECRET`.
+- *See `backend/.env.example` for a comprehensive reference.*
 
-- [Arsitektur end-to-end](./docs/ARCHITECTURE.md)
-- [Panduan operasional Admin](./docs/ADMIN_GUIDE.md)
-- [Panduan AI personalization](./docs/AI_PERSONALIZATION_GUIDE.md)
-- [Panduan analytics](./docs/ANALYTICS_GUIDE.md)
-- [Panduan integrasi eksternal](./docs/INTEGRATIONS_NOAHISME.md)
-- [Panduan deployment & konfigurasi environment](./docs/DEPLOYMENT.md)
-- [Checklist Release v1.1.0](./RELEASE_CHECKLIST.md)
-- [Laporan QA rilis v1.1.0](./docs/QA_RELEASE_V1.1.0.md)
+## ⚙️ CI/CD
 
----
+- **Core CI (`ci.yml`)**: Triggered on push/PR to `main`/`master`/`develop`. 
+  - Backend: Go `fmt`/`vet`/`test`/`build` with Postgres. 
+  - Frontend: `lint`/`test`/`build` + Playwright end-to-end testing.
+- **External Sync (`external-sync.yml`)**: Daily cron job (3 AM UTC) to synchronize external content sources.
 
-## 🧱 Stack Teknologi
+## 📚 Documentation
 
-- **Backend**: Go + Gin, sqlx, PostgreSQL, Supabase/S3 object storage, JWT auth, rate limiter.
-- **Frontend**: Next.js 16 (App Router), React 19, Tailwind utility, React Hook Form + Zod, Playwright untuk e2e.
-- **Testing & QA**: Go test, Vitest, React Testing Library, Playwright smoke & release flow.
-- **CI/CD**: GitHub Actions, artefak coverage backend, otomatisasi e2e.
+Dive deeper into the platform's architecture and usage:
 
----
+| Document | Description |
+|---|---|
+| [PRD.md](PRD.md) | Product requirements and vision |
+| [ROADMAP.md](ROADMAP.md) | Project roadmap and TODO items |
+| [AGENTS.md](AGENTS.md) | AI coding assistant configuration |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture and data flow |
+| [docs/ADRs.md](docs/ADRs.md) | Architecture Decision Records |
+| [docs/DESIGN.md](docs/DESIGN.md) | UI/UX design document |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deployment and environment guide |
+| [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) | Admin panel operations guide |
+| [docs/AI_PERSONALIZATION_GUIDE.md](docs/AI_PERSONALIZATION_GUIDE.md) | AI personalization guide |
+| [docs/ANALYTICS_GUIDE.md](docs/ANALYTICS_GUIDE.md) | Analytics and metrics guide |
+| [docs/INTEGRATIONS_NOAHISME.md](docs/INTEGRATIONS_NOAHISME.md) | External content integration |
 
 ## 📄 License
 
-MIT License © tany.ai. Silakan gunakan atau fork untuk kebutuhan Anda sendiri.
+This project is licensed under the [MIT License](LICENSE).
