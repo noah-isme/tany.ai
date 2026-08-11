@@ -14,7 +14,7 @@ The platform is currently functional with a robust set of features:
 
 ## Known Gaps & Technical Debt
 Based on recent codebase analysis, the following areas require attention to improve maintainability and scalability:
-1. **No Docker/Container Support:** Deployment currently requires manual binary compilation as no Dockerfile exists.
+1. **No Docker/Container Support:** Addressed in the v1.4 worktree with backend/frontend images and a pgvector Compose stack; production rollout still requires environment-specific secrets.
 2. **Single-Instance Job Constraint:** Background jobs (e.g., reindexing, syncing) utilize an in-memory mutex without distributed coordination.
 3. **No API Versioning Strategy:** All routes fall under `/api/v1` or `/api/admin` without a clear migration or deprecation plan.
 4. **Limited AI Provider Flexibility:** Embeddings are tightly coupled to OpenAI, and chat only supports Gemini or Leapcell.
@@ -22,8 +22,8 @@ Based on recent codebase analysis, the following areas require attention to impr
 6. **No WebSocket/SSE for Chat:** The chat interface relies on synchronous request/response cycles rather than streaming.
 7. **No Multi-Tenant Support:** The system is constrained to a single admin user and a single knowledge base.
 8. **Knowledge Graph Debt:** Approximately 250 isolated nodes exist in the knowledge graph, indicating undocumented or loosely connected components.
-9. **Missing Database Backup Automation:** Automation is mentioned in documentation but not implemented in the codebase.
-10. **Lack of API Documentation:** There is no OpenAPI/Swagger specification available for developers.
+9. **Missing Database Backup Automation:** Addressed in the v1.4 worktree with a pg_dump script and cron/systemd scheduling examples.
+10. **Lack of API Documentation:** Addressed in the v1.4 worktree with `docs/openapi.yaml` covering the registered HTTP routes.
 
 ---
 
@@ -31,11 +31,11 @@ Based on recent codebase analysis, the following areas require attention to impr
 
 ### v1.4.0 - Developer Experience & Operations
 *Focus: Stabilizing deployments and improving developer ergonomics.*
-- [ ] Dockerize the application (create `Dockerfile` for backend and `docker-compose.yml` for local development).
-- [ ] Generate and publish OpenAPI/Swagger documentation for all API endpoints.
-- [ ] Implement structured, consistent error codes across all endpoints.
-- [ ] Add automated database backup scripts and scheduling.
-- [ ] Improve health checks (distinguish between readiness and liveness, add dependency health checks).
+- [x] Dockerize the application (create `Dockerfile` for backend and `docker-compose.yml` for local development).
+- [x] Generate and publish OpenAPI/Swagger documentation for all API endpoints.
+- [x] Implement structured, consistent error codes across all endpoints.
+- [x] Add automated database backup scripts and scheduling.
+- [x] Improve health checks (distinguish between readiness and liveness, add dependency health checks).
 
 ### v1.5.0 - Chat Experience Enhancement
 *Focus: Creating a more fluid and continuous user conversation experience.*
@@ -78,7 +78,7 @@ Based on recent codebase analysis, the following areas require attention to impr
 *Small, actionable tasks that can be picked up anytime and do not require a major release.*
 - [ ] Clean up and document the 250 isolated knowledge graph nodes.
 - [ ] Add missing unit tests for critical edge cases.
-- [ ] Standardize the error response format across the entire application.
-- [ ] Add request correlation IDs for end-to-end tracing in logs.
-- [ ] Consolidate and document all required environment variables in a single reference file (`.env.example` or `README.md`).
-- [ ] Add pre-commit hooks for automated code linting and formatting.
+- [x] Standardize the error response format across the entire application.
+- [x] Add request correlation IDs for end-to-end tracing in logs.
+- [x] Consolidate and document all required environment variables in a single reference file (`.env.example` or `README.md`).
+- [x] Add pre-commit hooks for automated code linting and formatting.

@@ -100,6 +100,12 @@ Run these commands from the root directory using the `Makefile`:
 | `make frontend-build` | Build the frontend application |
 | `make external-sync` | Run the external content sync CLI |
 
+For a containerized local stack, create a root `.env` from
+`backend/.env.example` with container-safe values, including
+`POSTGRES_PASSWORD`, a 32-character `JWT_SECRET`, and the configured storage
+credentials, then run `docker compose up --build`. The compose file starts
+pgvector, applies migrations, and waits for backend/frontend health checks.
+
 ## 🌐 Deployment
 
 - **Backend**: Designed for [Leapcell](https://leapcell.io) or any Go-compatible PaaS. Set all environment variables defined in `backend/.env.example`.
@@ -135,6 +141,8 @@ Dive deeper into the platform's architecture and usage:
 | [docs/ADMIN_GUIDE.md](docs/ADMIN_GUIDE.md) | Admin panel operations guide |
 | [docs/AI_PERSONALIZATION_GUIDE.md](docs/AI_PERSONALIZATION_GUIDE.md) | AI personalization guide |
 | [docs/ANALYTICS_GUIDE.md](docs/ANALYTICS_GUIDE.md) | Analytics and metrics guide |
+| [docs/openapi.yaml](docs/openapi.yaml) | OpenAPI 3.0 API specification |
+| [scripts/README.md](scripts/README.md) | Database backup and scheduling guide |
 | [docs/INTEGRATIONS_NOAHISME.md](docs/INTEGRATIONS_NOAHISME.md) | External content integration |
 
 ## 📄 License
