@@ -6,14 +6,15 @@ import "github.com/gin-gonic/gin"
 type ErrorCode string
 
 const (
-	ErrorCodeValidation      ErrorCode = "VALIDATION_ERROR"
-	ErrorCodeNotFound        ErrorCode = "NOT_FOUND"
-	ErrorCodeUnauthorized    ErrorCode = "UNAUTHORIZED"
-	ErrorCodeForbidden       ErrorCode = "FORBIDDEN"
-	ErrorCodeTooManyRequests ErrorCode = "TOO_MANY_REQUESTS"
-	ErrorCodeConflict        ErrorCode = "CONFLICT"
-	ErrorCodeInternal        ErrorCode = "INTERNAL"
-	ErrorCodeExternal        ErrorCode = "EXTERNAL_ERROR"
+	ErrorCodeValidation       ErrorCode = "VALIDATION_ERROR"
+	ErrorCodeNotFound         ErrorCode = "NOT_FOUND"
+	ErrorCodeUnauthorized     ErrorCode = "UNAUTHORIZED"
+	ErrorCodeForbidden        ErrorCode = "FORBIDDEN"
+	ErrorCodeTooManyRequests  ErrorCode = "TOO_MANY_REQUESTS"
+	ErrorCodeConflict         ErrorCode = "CONFLICT"
+	ErrorCodeMethodNotAllowed ErrorCode = "METHOD_NOT_ALLOWED"
+	ErrorCodeInternal         ErrorCode = "INTERNAL"
+	ErrorCodeExternal         ErrorCode = "EXTERNAL_ERROR"
 )
 
 // ErrorBody represents the standard error payload envelope.

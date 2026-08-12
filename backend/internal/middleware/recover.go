@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tanydotai/tanyai/backend/internal/httpapi"
 )
 
 // RecoverWithLog captures panics, logs stack traces, and returns HTTP 500.
@@ -14,7 +15,7 @@ func RecoverWithLog() gin.HandlerFunc {
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("panic", "error", r, "stack", string(debug.Stack()))
-				c.AbortWithStatus(http.StatusInternalServerError)
+				httpapi.RespondError(c, http.StatusInternalServerError, httpapi.ErrorCodeInternal, "internal server error", nil)
 			}
 		}()
 		c.Next()

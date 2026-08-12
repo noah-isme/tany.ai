@@ -45,6 +45,36 @@ selesainya pekerjaan di request HTTP. Keduanya mengembalikan `202 Accepted`
 beserta `jobId`; pantau `GET /api/admin/jobs/{id}` sampai status `succeeded` atau
 `failed`. Jangan menjalankan sync dan reindex bersamaan.
 
+Probe operasional yang tersedia:
+
+- `GET /livez` hanya memeriksa bahwa proses API hidup dan tidak bergantung pada database.
+- `GET /readyz` memeriksa koneksi database dengan timeout dan mengembalikan `503` bila belum siap.
+- `GET /healthz` mempertahankan respons agregat untuk kompatibilitas deployment lama.
+
+### Opsi Docker Compose lokal
+
+Untuk menjalankan stack terkontainer secara lokal, buat root `.env` dari
+`backend/.env.example` dengan nilai yang aman untuk container. Pastikan
+`POSTGRES_URL` menunjuk ke host service `postgres`, lalu isi
+`POSTGRES_PASSWORD`, `JWT_SECRET`, dan kredensial storage yang digunakan.
+Jalankan:
+
+```bash
+docker compose up --build
+```
+
+Compose menjalankan PostgreSQL dengan pgvector, menerapkan migrasi sebelum API,
+dan menunggu health check backend/frontend sebelum menandai stack siap.
+
+Spesifikasi endpoint tersedia di [`docs/openapi.yaml`](openapi.yaml).
+
+### Backup database
+
+Gunakan [`scripts/README.md`](../scripts/README.md) untuk memasang backup
+`pg_dump` dengan retensi file dan jadwal cron atau systemd. Simpan
+`POSTGRES_URL` hanya pada environment file yang dilindungi; jangan menaruh
+kredensial database di repository.
+
 ## 4. Build & Jalankan Frontend
 1. Masuk ke `frontend/`, install dependency: `npm install` atau `npm ci` di CI.
 2. Build produksi: `npm run build` (Next.js).【F:frontend/package.json†L6-L18】

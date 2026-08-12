@@ -1,0 +1,145 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-tanyai}"
+      POSTGRES_USER: "${POSTGRES_USER:-tanyai}"
+      # A password must come from the shell environment or an env file; no
+      # development credential is committed here.
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: "no"
+    entrypoint: ["/app/migrate"]
+    environment: &backend-environment
+      APP_ENV: "${APP_ENV:-local}"
+      LOG_MODE: "${LOG_MODE:-stdout}"
+      PORT: "8080"
+      POSTGRES_URL: "${POSTGRES_URL:-postgres://${POSTGRES_USER:-tanyai}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tanyai}?sslmode=disable}"
+      DB_MAX_OPEN_CONNS: "${DB_MAX_OPEN_CONNS:-}"
+      DB_MAX_IDLE_CONNS: "${DB_MAX_IDLE_CONNS:-}"
+      DB_CONN_MAX_LIFETIME: "${DB_CONN_MAX_LIFETIME:-}"
+      FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:3000}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set}"
+      ACCESS_TOKEN_TTL_MIN: "${ACCESS_TOKEN_TTL_MIN:-}"
+      REFRESH_TOKEN_TTL_DAY: "${REFRESH_TOKEN_TTL_DAY:-}"
+      REFRESH_COOKIE_NAME: "${REFRESH_COOKIE_NAME:-}"
+      LOGIN_RATE_LIMIT_PER_MIN: "${LOGIN_RATE_LIMIT_PER_MIN:-}"
+      LOGIN_RATE_LIMIT_BURST: "${LOGIN_RATE_LIMIT_BURST:-}"
+      STORAGE_DRIVER: "${STORAGE_DRIVER:-supabase}"
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_SERVICE_ROLE: "${SUPABASE_SERVICE_ROLE:-}"
+      SUPABASE_BUCKET: "${SUPABASE_BUCKET:-}"
+      SUPABASE_PUBLIC_URL: "${SUPABASE_PUBLIC_URL:-}"
+      S3_REGION: "${S3_REGION:-}"
+      S3_BUCKET: "${S3_BUCKET:-}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_PUBLIC_BASE_URL: "${S3_PUBLIC_BASE_URL:-}"
+      S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      UPLOAD_MAX_MB: "${UPLOAD_MAX_MB:-}"
+      UPLOAD_ALLOWED_MIME: "${UPLOAD_ALLOWED_MIME:-}"
+      ALLOW_SVG: "${ALLOW_SVG:-}"
+      UPLOAD_RATE_LIMIT_PER_MIN: "${UPLOAD_RATE_LIMIT_PER_MIN:-}"
+      UPLOAD_RATE_LIMIT_BURST: "${UPLOAD_RATE_LIMIT_BURST:-}"
+      KB_CACHE_TTL_SECONDS: "${KB_CACHE_TTL_SECONDS:-}"
+      KB_RATE_LIMIT_PER_5MIN: "${KB_RATE_LIMIT_PER_5MIN:-}"
+      KB_RATE_LIMIT_BURST: "${KB_RATE_LIMIT_BURST:-}"
+      CHAT_RATE_LIMIT_PER_5MIN: "${CHAT_RATE_LIMIT_PER_5MIN:-}"
+      CHAT_RATE_LIMIT_BURST: "${CHAT_RATE_LIMIT_BURST:-}"
+      AI_PROVIDER: "${AI_PROVIDER:-mock}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-}"
+      AI_MODEL: "${AI_MODEL:-}"
+      GOOGLE_GENAI_API_KEY: "${GOOGLE_GENAI_API_KEY:-}"
+      LEAPCELL_API_KEY: "${LEAPCELL_API_KEY:-}"
+      LEAPCELL_PROJECT_ID: "${LEAPCELL_PROJECT_ID:-}"
+      LEAPCELL_TABLE_ID: "${LEAPCELL_TABLE_ID:-}"
+      ENABLE_ANALYTICS: "${ENABLE_ANALYTICS:-}"
+      ANALYTICS_RETENTION_DAYS: "${ANALYTICS_RETENTION_DAYS:-}"
+      ENABLE_PERSONALIZATION: "${ENABLE_PERSONALIZATION:-}"
+      EMBEDDING_PROVIDER: "${EMBEDDING_PROVIDER:-}"
+      EMBEDDING_MODEL: "${EMBEDDING_MODEL:-}"
+      EMBEDDING_DIM: "${EMBEDDING_DIM:-}"
+      EMBEDDING_CACHE_TTL: "${EMBEDDING_CACHE_TTL:-}"
+      PERSONALIZATION_WEIGHT: "${PERSONALIZATION_WEIGHT:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      HTTP_TIMEOUT_MS: "${HTTP_TIMEOUT_MS:-}"
+      EXTERNAL_RATE_LIMIT_RPM: "${EXTERNAL_RATE_LIMIT_RPM:-}"
+      EXTERNAL_DOMAIN_ALLOWLIST: "${EXTERNAL_DOMAIN_ALLOWLIST:-}"
+      EXTERNAL_SOURCES_DEFAULT: "${EXTERNAL_SOURCES_DEFAULT:-}"
+      AVATAR_ALLOWED_HOSTS: "${AVATAR_ALLOWED_HOSTS:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment: *backend-environment
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz | grep -q '\"status\":\"ok\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        API_BASE_URL: "${API_BASE_URL:-http://backend:8080}"
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8080}"
+        NEXT_PUBLIC_API_BASE_URL: "${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8080}"
+        AVATAR_ALLOWED_HOSTS: "${AVATAR_ALLOWED_HOSTS:-}"
+        NEXT_PUBLIC_AVATAR_ALLOWED_HOSTS: "${NEXT_PUBLIC_AVATAR_ALLOWED_HOSTS:-}"
+        SUPABASE_URL: "${SUPABASE_URL:-}"
+        SUPABASE_PUBLIC_URL: "${SUPABASE_PUBLIC_URL:-}"
+        S3_PUBLIC_BASE_URL: "${S3_PUBLIC_BASE_URL:-}"
+        S3_BUCKET: "${S3_BUCKET:-}"
+        S3_REGION: "${S3_REGION:-}"
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      API_BASE_URL: "${API_BASE_URL:-http://backend:8080}"
+      NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8080}"
+      NEXT_PUBLIC_API_BASE_URL: "${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8080}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set}"
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  postgres_data:

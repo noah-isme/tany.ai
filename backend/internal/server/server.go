@@ -19,6 +19,7 @@ import (
 	"github.com/tanydotai/tanyai/backend/internal/handlers"
 	adminhandlers "github.com/tanydotai/tanyai/backend/internal/handlers/admin"
 	authhandlers "github.com/tanydotai/tanyai/backend/internal/handlers/auth"
+	"github.com/tanydotai/tanyai/backend/internal/httpapi"
 	"github.com/tanydotai/tanyai/backend/internal/jobs"
 	"github.com/tanydotai/tanyai/backend/internal/middleware"
 	"github.com/tanydotai/tanyai/backend/internal/models"
@@ -41,6 +42,13 @@ type Server struct {
 // New constructs an HTTP server with all routes and middleware registered.
 func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	engine := gin.New()
+	engine.HandleMethodNotAllowed = true
+	engine.NoRoute(func(c *gin.Context) {
+		httpapi.RespondError(c, http.StatusNotFound, httpapi.ErrorCodeNotFound, "route not found", nil)
+	})
+	engine.NoMethod(func(c *gin.Context) {
+		httpapi.RespondError(c, http.StatusMethodNotAllowed, httpapi.ErrorCodeMethodNotAllowed, "method not allowed", nil)
+	})
 	// The application is normally reached through an edge proxy, but its CIDRs
 	// are deployment-specific. Do not trust client-supplied forwarded IP headers
 	// until those CIDRs are explicitly configured at the edge/application.
@@ -137,6 +145,8 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	authHandler := authhandlers.NewHandler(userRepo, tokenService, rateLimiter, cfg.RefreshCookieName)
 
 	engine.GET("/healthz", healthHandler.HandleHealth)
+	engine.GET("/livez", healthHandler.HandleLiveness)
+	engine.GET("/readyz", healthHandler.HandleReadiness)
 
 	knowledgeLimiter := auth.NewRateLimiter(cfg.KnowledgeRateLimitPerMin, cfg.KnowledgeRateLimitBurst, 10*time.Minute)
 	chatLimiter := auth.NewRateLimiter(cfg.ChatRateLimitPerMin, cfg.ChatRateLimitBurst, 10*time.Minute)

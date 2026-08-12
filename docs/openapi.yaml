@@ -1,0 +1,2329 @@
+openapi: 3.0.3
+info:
+  title: tany.ai HTTP API
+  version: 1.0.0
+  description: |
+    OpenAPI description of the routes registered by
+    `backend/internal/server/server.go`.
+
+    This specification describes the current wire format. In particular,
+    `/api/v1/chat`, `/api/v1/knowledge-base`, the authentication endpoints,
+    and `/healthz` return their documented top-level objects directly; they do
+    not use the `{data: ...}` envelope used by the admin CRUD handlers.
+servers:
+  - url: http://localhost:8080
+    description: Local API server (the port can be changed with PORT)
+tags:
+  - name: Health
+  - name: Chat
+  - name: Authentication
+  - name: Profile
+  - name: Analytics
+  - name: Skills
+  - name: Services
+  - name: Projects
+  - name: External content
+  - name: Personalization
+  - name: Jobs
+  - name: Uploads
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Check API and database health
+      description: |
+        The success response is an unwrapped health object. When the server
+        has a database handle, a successful ping adds `database.status: ok`.
+        A failed database ping returns the separate 503 shape below rather
+        than the standard error envelope.
+      responses:
+        '200':
+          description: API is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: API is running but the database ping failed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthFailureResponse'
+
+  /livez:
+    get:
+      tags: [Health]
+      operationId: getLiveness
+      summary: Check process liveness
+      description: This probe does not contact PostgreSQL or any other external dependency.
+      responses:
+        '200':
+          description: API process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LivenessResponse'
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: getReadiness
+      summary: Check API readiness
+      description: Readiness requires a successful bounded PostgreSQL ping.
+      responses:
+        '200':
+          description: API is ready to serve requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '503':
+          description: API is running but its database dependency is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthFailureResponse'
+
+  /api/v1/chat:
+    post:
+      tags: [Chat]
+      operationId: createChatReply
+      summary: Ask the assistant a question
+      description: |
+        The current implementation returns an unwrapped `ChatResponse` object
+        on HTTP 200, not a standard `{data: ...}` envelope. If generation fails,
+        the handler still returns 200 with its fallback answer. The request body
+        is limited to 64 KiB and `question` is limited to 2,000 Unicode runes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Assistant reply (unwrapped object).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/knowledge-base:
+    get:
+      tags: [Chat]
+      operationId: getKnowledgeBase
+      summary: Get the public knowledge base
+      description: |
+        Returns the unwrapped knowledge-base object. The handler sets `ETag`,
+        `Cache-Control`, and `X-Cache` on a 200 response. A matching
+        `If-None-Match` returns 304 with the ETag and no body.
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Current knowledge base (unwrapped object).
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            X-Cache:
+              $ref: '#/components/headers/XCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KnowledgeBase'
+        '304':
+          description: The supplied ETag still represents the current knowledge base.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Authenticate with email and password
+      description: |
+        Returns an unwrapped access-token and user object. Success also sets
+        the configured refresh-token cookie (default name `__Host_refresh`).
+        The cookie is HttpOnly, Secure, SameSite=Lax, and Path=/.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated user and access token (unwrapped object).
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshSetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/refresh:
+    post:
+      tags: [Authentication]
+      operationId: refreshAccessToken
+      summary: Rotate the refresh token and issue a new access token
+      description: |
+        Reads the configured refresh-token cookie and rotates it. The default
+        cookie name is `__Host_refresh`; `REFRESH_COOKIE_NAME` can change it.
+        The request has no body and the success response is unwrapped.
+      security:
+        - RefreshCookie: []
+      responses:
+        '200':
+          description: Rotated access and refresh tokens (unwrapped object).
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshSetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Revoke the refresh token and clear its cookie
+      description: Logout is idempotent from the HTTP caller's perspective and always returns 204.
+      parameters:
+        - $ref: '#/components/parameters/RefreshCookie'
+      responses:
+        '204':
+          description: Refresh cookie cleared; response has no body.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshClearCookie'
+
+  /api/admin/profile:
+    get:
+      tags: [Profile]
+      operationId: getAdminProfile
+      summary: Get the current profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Profile wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [Profile]
+      operationId: updateAdminProfile
+      summary: Create or update the profile
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileRequest'
+      responses:
+        '200':
+          description: Updated profile wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/analytics/summary:
+    get:
+      tags: [Analytics]
+      operationId: getAnalyticsSummary
+      summary: Get aggregated analytics metrics
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AnalyticsFrom'
+        - $ref: '#/components/parameters/AnalyticsTo'
+        - $ref: '#/components/parameters/AnalyticsSource'
+        - $ref: '#/components/parameters/AnalyticsProvider'
+      responses:
+        '200':
+          description: Analytics summary wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AnalyticsSummary'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/analytics/events:
+    get:
+      tags: [Analytics]
+      operationId: listAnalyticsEvents
+      summary: List analytics events
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AnalyticsFrom'
+        - $ref: '#/components/parameters/AnalyticsTo'
+        - $ref: '#/components/parameters/AnalyticsSource'
+        - $ref: '#/components/parameters/AnalyticsProvider'
+        - $ref: '#/components/parameters/AnalyticsType'
+        - $ref: '#/components/parameters/AnalyticsPage'
+        - $ref: '#/components/parameters/AnalyticsLimit'
+      responses:
+        '200':
+          description: Paginated analytics events.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AnalyticsEvent'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/analytics/leads:
+    get:
+      tags: [Analytics]
+      operationId: listAnalyticsLeads
+      summary: List lead analytics events
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AnalyticsFrom'
+        - $ref: '#/components/parameters/AnalyticsTo'
+        - $ref: '#/components/parameters/AnalyticsSource'
+        - $ref: '#/components/parameters/AnalyticsProvider'
+        - $ref: '#/components/parameters/AnalyticsPage'
+        - $ref: '#/components/parameters/AnalyticsLimit'
+      responses:
+        '200':
+          description: Paginated analytics events whose type is `lead`.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AnalyticsEvent'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/skills:
+    get:
+      tags: [Skills]
+      operationId: listSkills
+      summary: List skills
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SkillSort'
+        - $ref: '#/components/parameters/SortDirection'
+      responses:
+        '200':
+          description: Paginated skills.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Skill'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Skills]
+      operationId: createSkill
+      summary: Create a skill
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillRequest'
+      responses:
+        '201':
+          description: Created skill wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Skill'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/skills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Skills]
+      operationId: updateSkill
+      summary: Update a skill
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillRequest'
+      responses:
+        '200':
+          description: Updated skill wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Skill'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Skills]
+      operationId: deleteSkill
+      summary: Delete a skill
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Skill deleted; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/skills/reorder:
+    patch:
+      tags: [Skills]
+      operationId: reorderSkills
+      summary: Reorder skills
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/SkillReorderItem'
+      responses:
+        '204':
+          description: Skills reordered; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/services:
+    get:
+      tags: [Services]
+      operationId: listServices
+      summary: List services
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/ServiceSort'
+        - $ref: '#/components/parameters/SortDirection'
+      responses:
+        '200':
+          description: Paginated services.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Services]
+      operationId: createService
+      summary: Create a service
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceRequest'
+      responses:
+        '201':
+          description: Created service wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/services/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Services]
+      operationId: updateService
+      summary: Update a service
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceRequest'
+      responses:
+        '200':
+          description: Updated service wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Services]
+      operationId: deleteService
+      summary: Delete a service
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Service deleted; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/services/reorder:
+    patch:
+      tags: [Services]
+      operationId: reorderServices
+      summary: Reorder services
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/ServiceReorderItem'
+      responses:
+        '204':
+          description: Services reordered; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/services/{id}/toggle:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    patch:
+      tags: [Services]
+      operationId: toggleService
+      summary: Toggle or set a service's active state
+      description: An empty request body toggles the current state; a body with `is_active` sets it explicitly.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceToggleRequest'
+      responses:
+        '200':
+          description: Updated service wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      summary: List projects
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/ProjectSort'
+        - $ref: '#/components/parameters/SortDirection'
+      responses:
+        '200':
+          description: Paginated projects.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Projects]
+      operationId: createProject
+      summary: Create a project
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectRequest'
+      responses:
+        '201':
+          description: Created project wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/projects/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Projects]
+      operationId: updateProject
+      summary: Update a project
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectRequest'
+      responses:
+        '200':
+          description: Updated project wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Projects]
+      operationId: deleteProject
+      summary: Delete a project
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Project deleted; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/projects/reorder:
+    patch:
+      tags: [Projects]
+      operationId: reorderProjects
+      summary: Reorder projects
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/ProjectReorderItem'
+      responses:
+        '204':
+          description: Projects reordered; response has no body.
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/projects/{id}/feature:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    patch:
+      tags: [Projects]
+      operationId: featureProject
+      summary: Set a project's featured state
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectFeatureRequest'
+      responses:
+        '200':
+          description: Updated project wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/external/sources:
+    get:
+      tags: [External content]
+      operationId: listExternalSources
+      summary: List configured external sources
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SourceSort'
+        - $ref: '#/components/parameters/SortDirection'
+      responses:
+        '200':
+          description: Paginated external sources.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ExternalSource'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/external/sources/{id}/sync:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [External content]
+      operationId: syncExternalSource
+      summary: Queue a source synchronization
+      description: |
+        The server always constructs the in-process job manager, so a
+        successful request returns 202 with a job summary. The work may still
+        be running; poll `/api/admin/jobs/{id}` with the returned job ID.
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Synchronization queued.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AcceptedJob'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '502':
+          $ref: '#/components/responses/BadGatewayError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/external/items:
+    get:
+      tags: [External content]
+      operationId: listExternalItems
+      summary: List normalized external items
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/ItemSort'
+        - $ref: '#/components/parameters/SortDirection'
+        - $ref: '#/components/parameters/ExternalItemKind'
+        - $ref: '#/components/parameters/ExternalItemSearch'
+        - $ref: '#/components/parameters/ExternalItemSourceId'
+        - $ref: '#/components/parameters/ExternalItemVisible'
+      responses:
+        '200':
+          description: Paginated external items.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ExternalItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/external/items/{id}/visibility:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    patch:
+      tags: [External content]
+      operationId: setExternalItemVisibility
+      summary: Set external item visibility
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExternalItemVisibilityRequest'
+      responses:
+        '200':
+          description: Updated external item wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ExternalItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/personalization:
+    get:
+      tags: [Personalization]
+      operationId: getPersonalizationSummary
+      summary: Get personalization status
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Personalization summary wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PersonalizationSummary'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/admin/personalization/reindex:
+    post:
+      tags: [Personalization]
+      operationId: reindexPersonalization
+      summary: Queue a personalization reindex
+      description: A successful request returns a job summary and the reindex continues in the background.
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Reindex queued.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AcceptedJob'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/admin/personalization/reset:
+    post:
+      tags: [Personalization]
+      operationId: resetPersonalization
+      summary: Reset personalization embeddings
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Reset accepted.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ResetResult'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/admin/personalization/weight:
+    patch:
+      tags: [Personalization]
+      operationId: updatePersonalizationWeight
+      summary: Update personalization weight
+      description: The service clamps the supplied weight to the inclusive range 0 through 1 before persisting it.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WeightRequest'
+      responses:
+        '200':
+          description: Effective weight wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/WeightResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/admin/jobs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Jobs]
+      operationId: getJob
+      summary: Get background job status
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Job status wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+  /api/admin/uploads:
+    post:
+      tags: [Uploads]
+      operationId: uploadImage
+      summary: Upload an image
+      description: |
+        Accepts a multipart form with a required `file` field. The default
+        allowed media types are JPEG, PNG, WebP, and SVG; SVG is disabled by
+        default and all upload limits are configurable through environment
+        variables.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadRequest'
+      responses:
+        '201':
+          description: Uploaded object and public URL wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/UploadResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '413':
+          $ref: '#/components/responses/RequestTooLargeError'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaTypeError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access JWT issued by `/api/auth/login` or `/api/auth/refresh`; admin routes also require the `admin` role.
+    RefreshCookie:
+      type: apiKey
+      in: cookie
+      name: __Host_refresh
+      description: HttpOnly Secure refresh-token cookie. The name can be changed with REFRESH_COOKIE_NAME.
+  headers:
+    ETag:
+      description: Weak entity tag for the current knowledge-base representation.
+      schema:
+        type: string
+    CacheControl:
+      description: Public cache directive using the configured knowledge-base TTL.
+      schema:
+        type: string
+    XCache:
+      description: Whether the knowledge base was served from the in-process cache.
+      schema:
+        type: string
+        enum: [HIT, MISS]
+    RefreshSetCookie:
+      description: Rotated refresh-token cookie with HttpOnly, Secure, SameSite=Lax, and Path=/ attributes.
+      schema:
+        type: string
+    RefreshClearCookie:
+      description: Expired refresh-token cookie used to clear the client cookie.
+      schema:
+        type: string
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      description: Resource or job UUID.
+      schema:
+        type: string
+        format: uuid
+    RefreshCookie:
+      name: __Host_refresh
+      in: cookie
+      required: false
+      description: Current refresh-token cookie. The configured name may differ when REFRESH_COOKIE_NAME is set.
+      schema:
+        type: string
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: Previously returned knowledge-base ETag.
+      schema:
+        type: string
+    Page:
+      name: page
+      in: query
+      required: false
+      description: One-based page number. Missing, invalid, or non-positive values fall back to 1.
+      schema:
+        type: integer
+        default: 1
+        minimum: 1
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Missing, invalid, or non-positive values fall back to 20; values above 100 are capped at 100.
+      schema:
+        type: integer
+        default: 20
+        minimum: 1
+        maximum: 100
+    SortDirection:
+      name: dir
+      in: query
+      required: false
+      description: Sort direction. Invalid values produce a validation error on list endpoints.
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: asc
+    SkillSort:
+      name: sort
+      in: query
+      required: false
+      description: Skill sort field; defaults to order.
+      schema:
+        type: string
+        enum: [order, name]
+        default: order
+    ServiceSort:
+      name: sort
+      in: query
+      required: false
+      description: Service sort field; defaults to order.
+      schema:
+        type: string
+        enum: [order, name]
+        default: order
+    ProjectSort:
+      name: sort
+      in: query
+      required: false
+      description: Project sort field; defaults to order.
+      schema:
+        type: string
+        enum: [order, title, is_featured]
+        default: order
+    SourceSort:
+      name: sort
+      in: query
+      required: false
+      description: External-source sort field; defaults to name.
+      schema:
+        type: string
+        enum: [name, created_at, updated_at]
+        default: name
+    ItemSort:
+      name: sort
+      in: query
+      required: false
+      description: External-item sort field; defaults to published_at.
+      schema:
+        type: string
+        enum: [published_at, updated_at, title]
+        default: published_at
+    AnalyticsFrom:
+      name: from
+      in: query
+      required: false
+      description: Inclusive range start as YYYY-MM-DD or an RFC3339 timestamp.
+      schema:
+        type: string
+    AnalyticsTo:
+      name: to
+      in: query
+      required: false
+      description: Range end as YYYY-MM-DD or an RFC3339 timestamp; date-only values include the full day.
+      schema:
+        type: string
+    AnalyticsSource:
+      name: source
+      in: query
+      required: false
+      description: Optional analytics source filter.
+      schema:
+        type: string
+    AnalyticsProvider:
+      name: provider
+      in: query
+      required: false
+      description: Optional AI provider filter.
+      schema:
+        type: string
+    AnalyticsType:
+      name: type
+      in: query
+      required: false
+      description: Optional analytics event type filter.
+      schema:
+        type: string
+    AnalyticsPage:
+      name: page
+      in: query
+      required: false
+      description: Page number parsed by the handler; missing defaults to 1 and values <=1 use the first page.
+      schema:
+        type: integer
+        default: 1
+    AnalyticsLimit:
+      name: limit
+      in: query
+      required: false
+      description: Page size parsed by the handler; missing or non-positive values fall back to 50.
+      schema:
+        type: integer
+        default: 50
+    ExternalItemKind:
+      name: kind
+      in: query
+      required: false
+      description: Case-insensitive external-item kind filter.
+      schema:
+        type: string
+    ExternalItemSearch:
+      name: q
+      in: query
+      required: false
+      description: Case-insensitive title or summary search term.
+      schema:
+        type: string
+    ExternalItemSourceId:
+      name: sourceId
+      in: query
+      required: false
+      description: Restrict items to one external source.
+      schema:
+        type: string
+        format: uuid
+    ExternalItemVisible:
+      name: visible
+      in: query
+      required: false
+      description: Optional boolean visibility filter.
+      schema:
+        type: boolean
+  responses:
+    ValidationError:
+      description: Request validation failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Authentication is missing, invalid, expired, or the refresh token is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Authenticated principal lacks the admin role.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Requested resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: Another mutually exclusive background operation is already running.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequestsError:
+      description: Rate limit exceeded.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Unexpected internal failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ExternalError:
+      description: External source synchronization failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailableError:
+      description: Required in-process service is unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadGatewayError:
+      description: Upstream external synchronization failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaTypeError:
+      description: Uploaded content type is unsupported or disallowed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RequestTooLargeError:
+      description: Uploaded file exceeded the configured size limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - NOT_FOUND
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - TOO_MANY_REQUESTS
+        - CONFLICT
+        - METHOD_NOT_ALLOWED
+        - INTERNAL
+        - EXTERNAL_ERROR
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        message:
+          type: string
+        details:
+          description: Optional validation or diagnostic details; its JSON type varies by error.
+          nullable: true
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorBody'
+    DataResponse:
+      type: object
+      description: Standard success envelope used by admin handlers.
+      required: [data]
+      properties:
+        data:
+          description: Endpoint-specific successful result.
+    PaginatedResponse:
+      type: object
+      description: Standard direct paginated envelope used by list handlers.
+      required: [items, page, limit, total]
+      properties:
+        items:
+          type: array
+          items: {}
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    HealthDatabase:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        database:
+          $ref: '#/components/schemas/HealthDatabase'
+    HealthFailureResponse:
+      type: object
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        database:
+          $ref: '#/components/schemas/HealthDatabase'
+    LivenessResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    ReadinessResponse:
+      type: object
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        database:
+          $ref: '#/components/schemas/HealthDatabase'
+    ChatRequest:
+      type: object
+      required: [question]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: User question after trimming; maximum 2,000 Unicode runes.
+        chatId:
+          type: string
+          format: uuid
+          description: Existing chat UUID. If omitted, the server creates one.
+    ChatResponse:
+      type: object
+      required: [chatId, answer, model]
+      properties:
+        chatId:
+          type: string
+          format: uuid
+        answer:
+          type: string
+        model:
+          type: string
+    KnowledgeBase:
+      type: object
+      required: [profile, skills, services, projects]
+      properties:
+        profile:
+          $ref: '#/components/schemas/PublicProfile'
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicSkill'
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicService'
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicProject'
+        posts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicPost'
+    PublicProfile:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        title:
+          type: string
+        bio:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        location:
+          type: string
+        avatarUrl:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    PublicSkill:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    PublicService:
+      type: object
+      required: [id, name, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        currency:
+          type: string
+        durationLabel:
+          type: string
+        priceRange:
+          type: array
+          items:
+            type: string
+        order:
+          type: integer
+    PublicProject:
+      type: object
+      required: [id, title, techStack, isFeatured, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        techStack:
+          type: array
+          items:
+            type: string
+        projectUrl:
+          type: string
+        category:
+          type: string
+        durationLabel:
+          type: string
+        priceLabel:
+          type: string
+        budgetLabel:
+          type: string
+        isFeatured:
+          type: boolean
+        order:
+          type: integer
+    PublicPost:
+      type: object
+      required: [id, title, url, source]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        summary:
+          type: string
+        url:
+          type: string
+          format: uri
+        source:
+          type: string
+        publishedAt:
+          type: string
+          format: date-time
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    AuthResponse:
+      type: object
+      required: [accessToken, user]
+      properties:
+        accessToken:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+    User:
+      type: object
+      required: [id, email, roles]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          nullable: true
+        roles:
+          type: array
+          items:
+            type: string
+    ProfileRequest:
+      type: object
+      required: [name, title]
+      properties:
+        id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        title:
+          type: string
+          minLength: 2
+          maxLength: 160
+        bio:
+          type: string
+          maxLength: 2000
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          maxLength: 64
+        location:
+          type: string
+          maxLength: 160
+        avatar_url:
+          type: string
+          format: uri
+          description: HTTPS URL on a configured allowlisted host.
+    Profile:
+      type: object
+      required: [id, name, title, bio, email, phone, location, avatar_url, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        title:
+          type: string
+        bio:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        location:
+          type: string
+        avatar_url:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+    SkillRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 80
+        order:
+          type: integer
+          minimum: 0
+          nullable: true
+    Skill:
+      type: object
+      required: [id, name, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        order:
+          type: integer
+    SkillReorderItem:
+      type: object
+      required: [id, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        order:
+          type: integer
+          minimum: 0
+    ServiceRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        price_min:
+          type: number
+          minimum: 0
+          nullable: true
+        price_max:
+          type: number
+          minimum: 0
+          nullable: true
+          description: Must be greater than or equal to price_min when both are supplied.
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        duration_label:
+          type: string
+          maxLength: 80
+        is_active:
+          type: boolean
+          nullable: true
+        order:
+          type: integer
+          minimum: 0
+          nullable: true
+    Service:
+      type: object
+      required: [id, name, description, price_min, price_max, currency, duration_label, is_active, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        price_min:
+          type: number
+          nullable: true
+        price_max:
+          type: number
+          nullable: true
+        currency:
+          type: string
+        duration_label:
+          type: string
+        is_active:
+          type: boolean
+        order:
+          type: integer
+    ServiceToggleRequest:
+      type: object
+      description: Empty JSON object toggles the state; an omitted property is accepted by the current handler.
+      properties:
+        is_active:
+          type: boolean
+          nullable: true
+    ServiceReorderItem:
+      type: object
+      required: [id, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        order:
+          type: integer
+          minimum: 0
+    ProjectRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 2
+          maxLength: 160
+        description:
+          type: string
+          maxLength: 4000
+        tech_stack:
+          type: array
+          items:
+            type: string
+            maxLength: 32
+        image_url:
+          type: string
+          format: uri
+        project_url:
+          type: string
+          format: uri
+        category:
+          type: string
+          maxLength: 80
+        duration_label:
+          type: string
+          maxLength: 80
+        price_label:
+          type: string
+          maxLength: 120
+        budget_label:
+          type: string
+          maxLength: 120
+        order:
+          type: integer
+          minimum: 0
+          nullable: true
+        is_featured:
+          type: boolean
+          nullable: true
+    Project:
+      type: object
+      required: [id, title, description, tech_stack, image_url, project_url, category, duration_label, price_label, budget_label, order, is_featured]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: string
+        tech_stack:
+          type: array
+          items:
+            type: string
+        image_url:
+          type: string
+        project_url:
+          type: string
+        category:
+          type: string
+        duration_label:
+          type: string
+        price_label:
+          type: string
+        budget_label:
+          type: string
+        order:
+          type: integer
+        is_featured:
+          type: boolean
+    ProjectReorderItem:
+      type: object
+      required: [id, order]
+      properties:
+        id:
+          type: string
+          format: uuid
+        order:
+          type: integer
+          minimum: 0
+    ProjectFeatureRequest:
+      type: object
+      required: [is_featured]
+      properties:
+        is_featured:
+          type: boolean
+    ExternalSource:
+      type: object
+      required: [id, name, baseUrl, sourceType, enabled]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        baseUrl:
+          type: string
+          format: uri
+        sourceType:
+          type: string
+        enabled:
+          type: boolean
+        lastSyncedAt:
+          type: string
+          format: date-time
+        lastModified:
+          type: string
+          format: date-time
+    ExternalItem:
+      type: object
+      required: [id, sourceName, kind, title, url, visible, metadata]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sourceName:
+          type: string
+        kind:
+          type: string
+        title:
+          type: string
+        summary:
+          type: string
+        url:
+          type: string
+          format: uri
+        visible:
+          type: boolean
+        publishedAt:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+          additionalProperties: true
+    ExternalItemVisibilityRequest:
+      type: object
+      description: The current handler accepts an omitted `visible` property and treats it as false.
+      properties:
+        visible:
+          type: boolean
+    SyncOutcome:
+      type: object
+      required: [message, itemsUpserted]
+      properties:
+        message:
+          type: string
+        itemsUpserted:
+          type: integer
+        etag:
+          type: string
+        lastModified:
+          type: string
+          format: date-time
+    AcceptedJob:
+      type: object
+      required: [jobId, type, status]
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [external_sync, reindex]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed]
+    Job:
+      type: object
+      required: [id, type, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [external_sync, reindex]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed]
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        result:
+          description: Operation-specific result when the job succeeds.
+        error:
+          type: string
+    ProviderSnapshot:
+      type: object
+      required: [totalChats, avgResponseTime, successRate]
+      properties:
+        totalChats:
+          type: integer
+        avgResponseTime:
+          type: number
+        successRate:
+          type: number
+    DailySnapshot:
+      type: object
+      required: [date, totalChats, avgResponseTime, successRate, conversions]
+      properties:
+        date:
+          type: string
+          format: date-time
+        totalChats:
+          type: integer
+        avgResponseTime:
+          type: number
+        successRate:
+          type: number
+        conversions:
+          type: integer
+    AnalyticsSummary:
+      type: object
+      required: [rangeStart, rangeEnd, totalChats, avgResponseTime, successRate, uniqueUsers, uniqueSessions, conversions, providerBreakdown, daily]
+      properties:
+        rangeStart:
+          type: string
+          format: date-time
+        rangeEnd:
+          type: string
+          format: date-time
+        totalChats:
+          type: integer
+        avgResponseTime:
+          type: number
+        successRate:
+          type: number
+        uniqueUsers:
+          type: integer
+        uniqueSessions:
+          type: integer
+        conversions:
+          type: integer
+        providerBreakdown:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/ProviderSnapshot'
+        daily:
+          type: array
+          items:
+            $ref: '#/components/schemas/DailySnapshot'
+    AnalyticsEvent:
+      type: object
+      required: [id, timestamp, eventType, source, provider, durationMs, success, userAgent, metadata]
+      properties:
+        id:
+          type: string
+          format: uuid
+        timestamp:
+          type: string
+          format: date-time
+        eventType:
+          type: string
+        source:
+          type: string
+        provider:
+          type: string
+        durationMs:
+          type: integer
+        success:
+          type: boolean
+        userAgent:
+          type: string
+        metadata:
+          type: object
+          additionalProperties: true
+    PersonalizationSummary:
+      type: object
+      required: [enabled, provider, dimension, count, weight]
+      properties:
+        enabled:
+          type: boolean
+        provider:
+          type: string
+        dimension:
+          type: integer
+        count:
+          type: integer
+          format: int64
+        weight:
+          type: number
+        lastReindexedAt:
+          type: string
+          format: date-time
+        lastResetAt:
+          type: string
+          format: date-time
+    WeightRequest:
+      type: object
+      required: [weight]
+      properties:
+        weight:
+          type: number
+          description: Any JSON number is accepted; the service clamps it to [0, 1].
+    WeightResponse:
+      type: object
+      required: [weight]
+      properties:
+        weight:
+          type: number
+    ResetResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [reset]
+    UploadRequest:
+      type: object
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: JPEG, PNG, WebP, or (when enabled) sanitized SVG.
+    UploadResponse:
+      type: object
+      required: [url, key, contentType, size]
+      properties:
+        url:
+          type: string
+          format: uri
+        key:
+          type: string
+        contentType:
+          type: string
+        size:
+          type: integer
+          format: int64

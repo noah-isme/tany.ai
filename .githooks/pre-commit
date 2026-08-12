@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#
+# Repository pre-commit entry point.
+#
+# Opt in once with: bash scripts/install-hooks.sh
+# The checks inspect staged paths and use only tools already installed locally.
+
+set -euo pipefail
+
+if ! repo_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  printf '%s\n' 'pre-commit: unable to locate the repository root.' >&2
+  exit 1
+fi
+
+checks_script="$repo_root/scripts/pre-commit-checks.sh"
+if [[ ! -x "$checks_script" ]]; then
+  printf 'pre-commit: required checker is missing or not executable: %s\n' "$checks_script" >&2
+  exit 1
+fi
+
+exec "$checks_script" "$@"

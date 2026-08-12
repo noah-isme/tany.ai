@@ -69,6 +69,22 @@ curl https://your-backend.apn.leapcell.dev/healthz
 
 Expected: `{"status":"ok"}`
 
+For deployment orchestration, also verify the separate probes:
+
+```bash
+curl -f https://your-backend.apn.leapcell.dev/livez
+curl -f https://your-backend.apn.leapcell.dev/readyz
+```
+
+`/livez` must remain independent of PostgreSQL; `/readyz` should return a
+non-2xx status when the database is unavailable.
+
+### API and backup checks
+
+- Confirm the published endpoint contract in [`docs/openapi.yaml`](docs/openapi.yaml).
+- Configure and test the scheduled PostgreSQL backup described in
+  [`scripts/README.md`](scripts/README.md).
+
 ### CORS Check
 ```bash
 curl -X OPTIONS https://your-backend.apn.leapcell.dev/api/v1/chat \

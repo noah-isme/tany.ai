@@ -1,0 +1,9 @@
+.git
+**/.env
+**/.env.*
+**/*.log
+logs
+tmp
+.cache
+
+Dockerfile
