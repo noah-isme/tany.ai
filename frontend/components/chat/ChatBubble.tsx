@@ -38,6 +38,22 @@ export function ChatBubble({ message }: { message: ChatMessage }) {
         className={`max-w-xl whitespace-pre-line rounded-3xl px-4 py-3 text-sm leading-relaxed ${bubbleClass}`}
       >
         {message.content}
+        {message.streaming && (
+          <span
+            className="inline-block ml-1"
+            style={{ animation: "blink 1s step-end infinite" }}
+          >
+            ▊
+            <style>
+              {`
+                @keyframes blink {
+                  0%, 50% { opacity: 1; }
+                  51%, 100% { opacity: 0; }
+                }
+              `}
+            </style>
+          </span>
+        )}
       </div>
     </div>
   );

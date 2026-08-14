@@ -46,9 +46,6 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  experimental: {
-    turbopackUseSystemTlsCerts: true,
-  },
   images: {
     remotePatterns: avatarImagePatterns,
   },

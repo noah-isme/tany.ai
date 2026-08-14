@@ -63,6 +63,7 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	analyticsHandler := analytics.NewHandler(analyticsService)
 
 	chatHistoryRepo := repos.NewChatHistoryRepository(database)
+	sessionRepo := repos.NewSessionRepository(database)
 	provider := resolveProvider(cfg)
 	embeddingRepo := embedding.NewRepository(database, cfg.EmbeddingDimension)
 	embProvider := resolveEmbeddingProvider(cfg)
@@ -84,7 +85,8 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	}
 	embeddingHandler := embedding.NewHandler(personalizer, aggregator, invalidateKnowledge, jobManager)
 
-	chatHandler := handlers.NewChatHandler(aggregator, chatHistoryRepo, cfg.ChatModel, provider, cfg.AIProvider, analyticsService, personalizer)
+	chatHandler := handlers.NewChatHandler(aggregator, chatHistoryRepo, cfg.ChatModel, provider, cfg.AIProvider, analyticsService, personalizer, sessionRepo)
+	sessionHandler := handlers.NewSessionHandler(sessionRepo, chatHistoryRepo)
 	healthHandler := handlers.NewHealthHandler(database)
 
 	externalSourceRepo := repos.NewExternalSourceRepository(database)
@@ -154,7 +156,17 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 	api := engine.Group("/api/v1")
 	{
 		api.POST("/chat", middleware.RateLimitByIP(chatLimiter), middleware.JSONLogger("chat"), chatHandler.HandleChat)
+		api.POST("/chat/stream", middleware.RateLimitByIP(chatLimiter), middleware.JSONLogger("chat_stream"), chatHandler.HandleChatStream)
 		api.GET("/knowledge-base", middleware.RateLimitByIP(knowledgeLimiter), middleware.JSONLogger("knowledge_base"), chatHandler.HandleKnowledgeBase)
+
+		chats := api.Group("/chats")
+		{
+			chats.POST("", sessionHandler.CreateSession)
+			chats.GET("", sessionHandler.ListSessions)
+			chats.GET("/:id/messages", sessionHandler.GetMessages)
+			chats.PATCH("/:id", sessionHandler.UpdateTitle)
+			chats.DELETE("/:id", sessionHandler.DeleteSession)
+		}
 	}
 
 	authGroup := engine.Group("/api/auth")
@@ -229,7 +241,7 @@ func New(database *sqlx.DB, cfg config.Config) (*Server, error) {
 		Addr:         ":" + resolvePort(),
 		Handler:      engine,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
+		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 

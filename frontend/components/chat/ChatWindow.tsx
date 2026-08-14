@@ -4,14 +4,20 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
-  askAssistant,
+  askAssistantStream,
   ChatMessage,
   createAssistantReplyFromText,
   createUserMessage,
+  ChatSession,
+  listSessions,
+  getSessionMessages,
+  deleteSession
 } from "@/lib/chat";
 import { fetchKnowledgeBase, type KnowledgeBase } from "@/lib/knowledge";
 import { ChatBubble } from "./ChatBubble";
 import { ChatInput } from "./ChatInput";
+import { ChatSessionList } from "./ChatSessionList";
+import { History } from "lucide-react";
 
 function buildAssistSnippet(base: KnowledgeBase): string {
   const services = base.services.slice(0, 3).map((service) => service.name);
@@ -40,11 +46,58 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   const shouldReduceMotion = useReducedMotion();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
   const [knowledge, setKnowledge] = useState<KnowledgeBase | null>(initialKnowledge);
   const [knowledgeError, setKnowledgeError] = useState<string | null>(null);
   const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [showSessions, setShowSessions] = useState(false);
+  
   const containerRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    listSessions().then(setSessions).catch(() => {});
+  }, []);
+
+  const loadSessionMessages = async (id: string) => {
+    try {
+      const msgs = await getSessionMessages(id);
+      const convertedMsgs: ChatMessage[] = msgs.map(m => ({
+        id: m.id,
+        role: m.userInput ? "user" : "assistant",
+        content: m.userInput || m.responseText,
+        createdAt: new Date(m.createdAt),
+      }));
+      setMessages(convertedMsgs);
+    } catch (err) {
+      // Error loading messages
+    }
+  };
+
+  useEffect(() => {
+    const lastSessionId = localStorage.getItem("tany_last_session");
+    if (lastSessionId) {
+      setChatId(lastSessionId);
+      loadSessionMessages(lastSessionId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (chatId) {
+      localStorage.setItem("tany_last_session", chatId);
+    }
+  }, [chatId]);
 
   useEffect(() => {
     if (initialKnowledge) {
@@ -66,24 +119,73 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   }, [initialKnowledge]);
 
   const handleSend = async (question: string) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
     const userMessage = createUserMessage(question);
-    setMessages((previous) => [...previous, userMessage]);
-    setIsLoading(true);
+    const botMessage = { ...createAssistantReplyFromText(""), streaming: true };
+    setMessages((previous) => [...previous, userMessage, botMessage]);
+    setIsLoading(false);
+    setIsStreaming(true);
     setRetryMessage(null);
 
-    try {
-      const reply = await askAssistant(question, chatId);
-      setChatId(reply.chatId);
-      setMessages((previous) => [...previous, reply.message]);
-    } catch {
-      const fallback = createAssistantReplyFromText(
-        "Maaf, terjadi kendala saat memproses pesan. Silakan coba lagi.",
-      );
-      setMessages((previous) => [...previous, fallback]);
-      setRetryMessage(question);
-    } finally {
-      setIsLoading(false);
-    }
+    await askAssistantStream(
+      question,
+      chatId,
+      {
+        onDelta: (text) => {
+          if (abortController.signal.aborted) return;
+          setMessages((prev) => {
+            const updated = [...prev];
+            const last = updated[updated.length - 1];
+            if (last && last.role === "assistant") {
+              updated[updated.length - 1] = { ...last, content: last.content + text };
+            }
+            return updated;
+          });
+        },
+        onComplete: (result) => {
+          if (abortController.signal.aborted) return;
+          setIsStreaming(false);
+          const isNewSession = !chatId;
+          setChatId(result.chatId);
+          setMessages((prev) => {
+            const updated = [...prev];
+            const last = updated[updated.length - 1];
+            if (last && last.role === "assistant") {
+              updated[updated.length - 1] = { ...last, streaming: false };
+            }
+            return updated;
+          });
+          
+          if (isNewSession) {
+            listSessions().then(setSessions).catch(() => {});
+          }
+        },
+        onError: (err) => {
+          if (abortController.signal.aborted) return;
+          setIsStreaming(false);
+          setMessages((previous) => {
+            const updated = [...previous];
+            const last = updated[updated.length - 1];
+            const fallback = createAssistantReplyFromText(
+              "Maaf, terjadi kendala saat memproses pesan. Silakan coba lagi.",
+            );
+            if (last && last.role === "assistant" && last.content === "") {
+              updated[updated.length - 1] = fallback;
+            } else {
+              updated.push(fallback);
+            }
+            return updated;
+          });
+          setRetryMessage(question);
+        },
+      },
+      abortController.signal
+    );
   };
 
   const orderedMessages = useMemo(() => {
@@ -123,10 +225,55 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
     void handleSend(retryMessage);
   };
 
+  const handleNewChat = () => {
+    setMessages([]);
+    setChatId(null);
+    localStorage.removeItem("tany_last_session");
+    if (window.innerWidth < 768) {
+      setShowSessions(false);
+    }
+  };
+
+  const handleSelectSession = (id: string) => {
+    setChatId(id);
+    loadSessionMessages(id);
+    if (window.innerWidth < 768) {
+      setShowSessions(false);
+    }
+  };
+
+  const handleDeleteSession = async (id: string) => {
+    try {
+      await deleteSession(id);
+      setSessions(prev => prev.filter(s => s.id !== id));
+      if (chatId === id) {
+        handleNewChat();
+      }
+    } catch (err) {
+      // Failed to delete
+    }
+  };
+
   const showSkeleton = !knowledge && !knowledgeError;
 
   return (
-    <div className="flex h-full flex-col gap-4">
+    <div className="flex h-full w-full relative">
+      <ChatSessionList
+        sessions={sessions}
+        activeSessionId={chatId}
+        onSelectSession={handleSelectSession}
+        onNewChat={handleNewChat}
+        onDeleteSession={handleDeleteSession}
+        isOpen={showSessions}
+        onClose={() => setShowSessions(false)}
+      />
+      <div className="flex flex-1 flex-col gap-4 h-full relative pl-0 md:pl-6 overflow-hidden min-w-0">
+        <button
+          onClick={() => setShowSessions(true)}
+          className="md:hidden absolute left-0 top-0 z-10 p-2 text-white/50 hover:text-white bg-white/5 rounded-xl border border-white/10"
+        >
+          <History className="w-5 h-5" />
+        </button>
       <div
         ref={containerRef}
         className="flex-1 space-y-4 overflow-y-auto rounded-3xl border border-white/10 bg-white/5 p-5 shadow-inner shadow-black/20"
@@ -194,6 +341,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
           </div>
         ) : null}
         <ChatInput onSend={handleSend} disabled={isLoading} />
+      </div>
       </div>
     </div>
   );
