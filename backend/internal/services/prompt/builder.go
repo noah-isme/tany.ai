@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tanydotai/tanyai/backend/internal/embedding"
 	"github.com/tanydotai/tanyai/backend/internal/services/kb"
 )
 
@@ -17,7 +18,7 @@ const (
 	// MaxQuestionRunes bounds user-controlled text entering prompt construction.
 	MaxQuestionRunes = 2000
 	// MaxContextRunes bounds the complete prompt sent to an AI provider.
-	MaxContextRunes = 6000
+	MaxContextRunes = 10000
 )
 
 // TruncateRunes limits text without splitting a UTF-8 code point.
@@ -45,6 +46,47 @@ func maxFromEnv(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// ChatTurn represents a single exchange in conversation history.
+type ChatTurn struct {
+	Question string
+	Answer   string
+}
+
+// BuildMultiTurnPrompt augments the base prompt with conversation history.
+func BuildMultiTurnPrompt(base kb.KnowledgeBase, question string, personalization embedding.PersonalizationResult, turns []ChatTurn) string {
+	// If no history, fall back to single-turn
+	if len(turns) == 0 {
+		return BuildPersonalizedPrompt(base, question, personalization)
+	}
+
+	// Build the system context part (profile, services, projects, posts)
+	// but don't include the final "Berikan jawaban untuk:" line yet
+	basePrompt := BuildPersonalizedPrompt(base, question, personalization)
+
+	// Find where "Berikan jawaban untuk:" starts and insert history before it
+	marker := "Berikan jawaban untuk: "
+	idx := strings.LastIndex(basePrompt, marker)
+	if idx < 0 {
+		// Fallback: just append history before the question
+		return basePrompt
+	}
+
+	var historyBuilder strings.Builder
+	historyBuilder.WriteString(basePrompt[:idx])
+	historyBuilder.WriteString("\nRiwayat percakapan sebelumnya:\n")
+
+	// Turns come in reverse chronological, reverse them
+	for i := len(turns) - 1; i >= 0; i-- {
+		turn := turns[i]
+		historyBuilder.WriteString(fmt.Sprintf("Pengguna: %s\n", TruncateRunes(turn.Question, 200)))
+		historyBuilder.WriteString(fmt.Sprintf("Asisten: %s\n", TruncateRunes(turn.Answer, 300)))
+	}
+	historyBuilder.WriteString("\n")
+	historyBuilder.WriteString(basePrompt[idx:])
+
+	return TruncateRunes(historyBuilder.String(), MaxContextRunes)
 }
 
 // BuildPrompt creates a grounded single-message prompt suitable for Gemini style inputs.
