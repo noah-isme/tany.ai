@@ -27,3 +27,8 @@ backend/bin/
 backend/tmp/
 backend/dist/
 .vercel
+
+# Tool-generated directories
+graphify-out/
+.agents/
+.codex/
