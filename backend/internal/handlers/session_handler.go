@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -24,12 +22,6 @@ func NewSessionHandler(sessions repos.SessionRepository, history repos.ChatHisto
 	}
 }
 
-func (h *SessionHandler) hashIP(ip string) string {
-	hasher := sha256.New()
-	hasher.Write([]byte(ip))
-	return hex.EncodeToString(hasher.Sum(nil))
-}
-
 func (h *SessionHandler) CreateSession(c *gin.Context) {
 	var body struct {
 		Title string `json:"title"`
@@ -40,10 +32,9 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	}
 
 	session := models.ChatSession{
-		Title:  body.Title,
-		IPHash: h.hashIP(c.ClientIP()),
+		Title: body.Title,
 	}
-	
+
 	created, err := h.sessions.Create(c.Request.Context(), session)
 	if err != nil {
 		httpapi.RespondError(c, http.StatusInternalServerError, httpapi.ErrorCodeInternal, "Failed to create session", nil)
@@ -53,19 +44,13 @@ func (h *SessionHandler) CreateSession(c *gin.Context) {
 	httpapi.RespondData(c, http.StatusCreated, created)
 }
 
+// ListSessions intentionally returns an empty list until sessions have a real
+// per-visitor owner. Listing by IP hash is unsafe: behind the edge proxy every
+// visitor shares one client IP (server.go calls SetTrustedProxies(nil)), so it
+// would show each visitor everyone else's chats. Chats are resumed by the
+// session ID the browser keeps, which does not depend on this endpoint.
 func (h *SessionHandler) ListSessions(c *gin.Context) {
-	ipHash := h.hashIP(c.ClientIP())
-	sessions, err := h.sessions.ListByIPHash(c.Request.Context(), ipHash, 20)
-	if err != nil {
-		httpapi.RespondError(c, http.StatusInternalServerError, httpapi.ErrorCodeInternal, "Failed to list sessions", nil)
-		return
-	}
-
-	if sessions == nil {
-		sessions = []models.ChatSession{}
-	}
-
-	httpapi.RespondData(c, http.StatusOK, sessions)
+	httpapi.RespondData(c, http.StatusOK, []models.ChatSession{})
 }
 
 func (h *SessionHandler) GetMessages(c *gin.Context) {
@@ -76,7 +61,7 @@ func (h *SessionHandler) GetMessages(c *gin.Context) {
 		return
 	}
 
-	// Verify session exists and maybe belongs to this IP? 
+	// Verify session exists and maybe belongs to this IP?
 	// For now just get messages by chat ID
 	history, err := h.history.ListRecentByChat(c.Request.Context(), id, 50)
 	if err != nil {
@@ -88,7 +73,7 @@ func (h *SessionHandler) GetMessages(c *gin.Context) {
 		history = []models.ChatHistory{}
 	}
 
-	// ListRecentByChat returns descending (newest first). 
+	// ListRecentByChat returns descending (newest first).
 	// Reverse to chronological order (oldest first).
 	for i, j := 0, len(history)-1; i < j; i, j = i+1, j-1 {
 		history[i], history[j] = history[j], history[i]

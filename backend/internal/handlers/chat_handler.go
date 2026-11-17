@@ -127,24 +127,22 @@ func (h *ChatHandler) HandleChat(c *gin.Context) {
 		}
 		chatID = parsed
 		history, _ = h.history.ListRecentByChat(c.Request.Context(), chatID, h.maxTurns)
-		
+
 		if h.sessions != nil {
 			_ = h.sessions.Touch(c.Request.Context(), chatID)
 		}
 	} else if payload.ChatID == "" && h.sessions != nil {
-		ipHash := hex.EncodeToString(sha256.New().Sum([]byte(c.ClientIP())))
 		title := payload.Question
 		if len(title) > 60 {
 			title = string([]rune(title)[:60]) + "..."
 		}
-		
+
 		_, _ = h.sessions.CreateWithID(c.Request.Context(), models.ChatSession{
-			ID:     chatID,
-			Title:  title,
-			IPHash: ipHash,
+			ID:    chatID,
+			Title: title,
 		})
 	}
-	
+
 	var turns []prompt.ChatTurn
 	if len(history) > 0 {
 		turns = make([]prompt.ChatTurn, len(history))
@@ -152,7 +150,7 @@ func (h *ChatHandler) HandleChat(c *gin.Context) {
 			turns[i] = prompt.ChatTurn{Question: h.UserInput, Answer: h.ResponseText}
 		}
 	}
-	
+
 	promptText := prompt.BuildMultiTurnPrompt(base, payload.Question, personalization, turns)
 	answer := ""
 	promptHash := sha256.Sum256([]byte(promptText))
@@ -320,21 +318,19 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 		}
 		chatID = parsed
 		history, _ = h.history.ListRecentByChat(c.Request.Context(), chatID, h.maxTurns)
-		
+
 		if h.sessions != nil {
 			_ = h.sessions.Touch(c.Request.Context(), chatID)
 		}
 	} else if payload.ChatID == "" && h.sessions != nil {
-		ipHash := hex.EncodeToString(sha256.New().Sum([]byte(c.ClientIP())))
 		title := payload.Question
 		if len(title) > 60 {
 			title = string([]rune(title)[:60]) + "..."
 		}
-		
+
 		_, _ = h.sessions.CreateWithID(c.Request.Context(), models.ChatSession{
-			ID:     chatID,
-			Title:  title,
-			IPHash: ipHash,
+			ID:    chatID,
+			Title: title,
 		})
 	}
 
@@ -345,7 +341,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 			turns[i] = prompt.ChatTurn{Question: h.UserInput, Answer: h.ResponseText}
 		}
 	}
-	
+
 	promptText := prompt.BuildMultiTurnPrompt(base, payload.Question, personalization, turns)
 	promptHash := sha256.Sum256([]byte(promptText))
 	promptLength := len([]rune(promptText))
@@ -362,7 +358,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 	var answerBuilder strings.Builder
 
 	streamProvider, ok := h.provider.(ai.StreamProvider)
-	
+
 	sendChunk := func(text string, done bool) {
 		chunk := map[string]any{
 			"text": text,
@@ -372,7 +368,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 			chunk["chatId"] = chatID.String()
 			chunk["model"] = h.modelName
 		}
-		
+
 		b, _ := json.Marshal(chunk)
 		c.Writer.Write([]byte("data: "))
 		c.Writer.Write(b)
@@ -386,13 +382,13 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 			MaxTokens:   2048,
 			Temperature: 0.7,
 		})
-		
+
 		if err != nil {
 			providerErr = err
 		} else {
 			streamCtx := c.Request.Context()
 			streamDone := false
-			
+
 			for !streamDone {
 				select {
 				case <-streamCtx.Done():
@@ -403,12 +399,12 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 						streamDone = true
 						break
 					}
-					
+
 					if chunk.Text != "" {
 						answerBuilder.WriteString(chunk.Text)
 						sendChunk(chunk.Text, false)
 					}
-					
+
 					if chunk.Done {
 						streamDone = true
 					}
@@ -441,15 +437,15 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 		sendChunk(answer, false)
 		slog.Warn("chat_stream_failed", "error", providerErr, "chat_id", chatID.String())
 	}
-	
+
 	sendChunk("", true)
 
 	latency := time.Since(started)
 
 	record := models.ChatHistory{
-		ChatID:    chatID,
-		UserInput: payload.Question,
-		Model:     h.modelName,
+		ChatID:       chatID,
+		UserInput:    payload.Question,
+		Model:        h.modelName,
 		Prompt:       "",
 		PromptHash:   hex.EncodeToString(promptHash[:]),
 		PromptLength: promptLength,
@@ -460,7 +456,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 
 	// Wait for context cancellation check - if client disconnected, we still save history
 	// with whatever answer we managed to generate, but it's okay to save it on another goroutine or wait.
-	
+
 	if h.history != nil {
 		// Use a detached context for saving since the request context might be cancelled
 		if _, err := h.history.Create(context.Background(), record); err != nil {
