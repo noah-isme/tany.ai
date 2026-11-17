@@ -82,7 +82,7 @@ func TestHandleChatStoresHistory(t *testing.T) {
 		Projects: []kb.Project{{Title: "Featured", IsFeatured: true}},
 	}}
 	history := &historyRecorder{}
-	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{response: "Jawaban AI"}, "mock", nil, nil)
+	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{response: "Jawaban AI"}, "mock", nil, nil, nil)
 	engine := gin.New()
 	engine.POST("/chat", handler.HandleChat)
 
@@ -127,7 +127,7 @@ func TestHandleChatFallsBackOnProviderError(t *testing.T) {
 		Projects: []kb.Project{{Title: "Featured", IsFeatured: true}},
 	}}
 	history := &historyRecorder{}
-	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{err: errors.New("boom")}, "mock", nil, nil)
+	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{err: errors.New("boom")}, "mock", nil, nil, nil)
 	engine := gin.New()
 	engine.POST("/chat", handler.HandleChat)
 
@@ -154,7 +154,7 @@ func TestHandleChatFallsBackOnProviderError(t *testing.T) {
 func TestHandleKnowledgeBaseSetsCachingHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	knowledge := &stubKnowledge{base: kb.KnowledgeBase{Profile: kb.Profile{Name: "Tanya"}}}
-	handler := NewChatHandler(knowledge, nil, "mock", &stubProvider{response: "ok"}, "mock", nil, nil)
+	handler := NewChatHandler(knowledge, nil, "mock", &stubProvider{response: "ok"}, "mock", nil, nil, nil)
 	engine := gin.New()
 	engine.GET("/kb", handler.HandleKnowledgeBase)
 
@@ -187,7 +187,7 @@ func TestHandleChatAppendsPersonalization(t *testing.T) {
 		Provider: "openai",
 		Snippets: []embedding.Snippet{{Kind: "profile", Score: 0.9, Content: "Persona profesional."}},
 	}}
-	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{response: "Jawaban AI"}, "mock", nil, personalizer)
+	handler := NewChatHandler(knowledge, history, "mock-model", &stubProvider{response: "Jawaban AI"}, "mock", nil, personalizer, nil)
 	engine := gin.New()
 	engine.POST("/chat", handler.HandleChat)
 
@@ -214,7 +214,7 @@ func TestHandleChatAppendsPersonalization(t *testing.T) {
 func TestHandleChatRejectsOversizedUnicodeQuestion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	knowledge := &stubKnowledge{base: kb.KnowledgeBase{Profile: kb.Profile{Name: "Tanya"}}}
-	handler := NewChatHandler(knowledge, nil, "mock-model", &stubProvider{response: "ok"}, "mock", nil, nil)
+	handler := NewChatHandler(knowledge, nil, "mock-model", &stubProvider{response: "ok"}, "mock", nil, nil, nil)
 	engine := gin.New()
 	engine.POST("/chat", handler.HandleChat)
 
