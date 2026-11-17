@@ -55,7 +55,7 @@ npm run build   # Build produksi Next.js
 
 ### Menjalankan Admin Panel
 
-1. Set `API_BASE_URL` dan `JWT_SECRET` pada `.env` (contoh `http://localhost:8080` serta secret acak minimal 32 karakter) sesuai backend yang berjalan.
+1. Salin `.env.example` ke `.env.local`, lalu set `NEXT_PUBLIC_API_URL` dan `JWT_SECRET` (contoh `http://localhost:8080` serta secret yang sama dengan backend, minimal 32 karakter). `API_BASE_URL` / `NEXT_PUBLIC_API_BASE_URL` hanya alias lama.
 2. Jalankan `npm run dev` dan buka `http://localhost:3000/login`.
 3. Masuk menggunakan kredensial admin yang diberikan saat provisioning.
 4. Semua tab admin menggunakan server actions + token httpOnly sehingga data tidak terekspos di bundle klien.

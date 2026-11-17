@@ -10,12 +10,15 @@ info:
     `/api/v1/chat`, `/api/v1/knowledge-base`, the authentication endpoints,
     and `/healthz` return their documented top-level objects directly; they do
     not use the `{data: ...}` envelope used by the admin CRUD handlers.
+    `/api/v1/chat/stream` returns a Server-Sent Events stream. The public
+    `/api/v1/chats` session endpoints do use the `{data: ...}` envelope.
 servers:
   - url: http://localhost:8080
     description: Local API server (the port can be changed with PORT)
 tags:
   - name: Health
   - name: Chat
+  - name: Chat sessions
   - name: Authentication
   - name: Profile
   - name: Analytics
@@ -115,6 +118,53 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/chat/stream:
+    post:
+      tags: [Chat]
+      operationId: streamChatReply
+      summary: Ask the assistant a question and stream the reply (SSE)
+      description: |
+        Same request body and limits as `POST /api/v1/chat`, and shares its rate
+        limiter. Validation and knowledge-base failures return a normal JSON
+        error before the stream starts. After that the response is
+        `text/event-stream`: each event is a single `data:` line holding a JSON
+        `ChatStreamChunk`, followed by a blank line. No `event:` names are used.
+
+        Text chunks carry `done: false`. The stream always ends with one chunk
+        whose `done` is `true`, `text` is empty, and `chatId` and `model` are
+        set. Provider failures do not change the HTTP status: the server streams
+        a fallback apology message and then the final chunk. If `chatId` is
+        omitted, the server creates a new chat session titled with the first
+        60 runes of the question. If `chatId` is given, recent turns of that chat
+        are included as conversation memory.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+      responses:
+        '200':
+          description: Server-Sent Events stream of `ChatStreamChunk` JSON payloads.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Sequence of `data: <ChatStreamChunk JSON>\n\n` frames.
+              example: |
+                data: {"done":false,"text":"Halo! "}
+
+                data: {"done":false,"text":"Saya bisa membantu."}
+
+                data: {"chatId":"3f6c2a1e-8d4b-4c1e-9a7f-2b5d6e8f9a01","done":true,"model":"gemini-1.5-pro","text":""}
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/knowledge-base:
     get:
       tags: [Chat]
@@ -147,6 +197,163 @@ paths:
               $ref: '#/components/headers/ETag'
         '429':
           $ref: '#/components/responses/TooManyRequestsError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/chats:
+    post:
+      tags: [Chat sessions]
+      operationId: createChatSession
+      summary: Create an anonymous chat session
+      description: |
+        Public, unauthenticated. No IP-derived value is stored with the session.
+        The body is optional; an empty body creates an untitled session.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatSessionRequest'
+      responses:
+        '201':
+          description: Created session wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ChatSession'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    get:
+      tags: [Chat sessions]
+      operationId: listChatSessions
+      summary: List the caller's chat sessions (currently always empty)
+      description: |
+        Public, unauthenticated. Temporarily disabled: always returns an empty
+        array until sessions have a real per-visitor owner. Listing by client
+        IP would expose other visitors' chats, because behind the edge proxy
+        every visitor shares one client IP. Clients resume a chat with the
+        session ID they stored themselves.
+      responses:
+        '200':
+          description: Sessions wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 0
+                        items:
+                          $ref: '#/components/schemas/ChatSession'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/chats/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    patch:
+      tags: [Chat sessions]
+      operationId: updateChatSessionTitle
+      summary: Rename a chat session
+      description: |
+        Public, unauthenticated. The current implementation does not check that
+        the session belongs to the caller; any holder of the session UUID can
+        rename it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatSessionRequest'
+      responses:
+        '200':
+          description: Updated session wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ChatSession'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Chat sessions]
+      operationId: deleteChatSession
+      summary: Delete a chat session
+      description: |
+        Public, unauthenticated. The current implementation does not check that
+        the session belongs to the caller; any holder of the session UUID can
+        delete it.
+      responses:
+        '200':
+          description: Deletion confirmation wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [message]
+                        properties:
+                          message:
+                            type: string
+                            example: Session deleted
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/chats/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Chat sessions]
+      operationId: listChatSessionMessages
+      summary: Get the messages of a chat session
+      description: |
+        Public, unauthenticated. Returns the 50 most recent turns of the chat in
+        chronological order (oldest first), or an empty array for an unknown ID
+        (no 404). The current implementation does not check that the session
+        belongs to the caller.
+      responses:
+        '200':
+          description: Chat turns wrapped in the standard success envelope.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 50
+                        items:
+                          $ref: '#/components/schemas/ChatMessage'
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1674,6 +1881,81 @@ components:
           type: string
         model:
           type: string
+    ChatStreamChunk:
+      type: object
+      description: JSON payload of one `data:` frame on `/api/v1/chat/stream`.
+      required: [text, done]
+      properties:
+        text:
+          type: string
+          description: Next piece of the answer. Empty on the final chunk.
+        done:
+          type: boolean
+          description: True only on the final chunk.
+        chatId:
+          type: string
+          format: uuid
+          description: Present only on the final chunk.
+        model:
+          type: string
+          description: Present only on the final chunk.
+    ChatSessionRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          description: Session title. May be empty.
+    ChatSession:
+      type: object
+      required: [id, title, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ChatMessage:
+      type: object
+      description: |
+        One stored chat turn. `models.ChatHistory` has no JSON tags, so the wire
+        format uses the Go field names in PascalCase. `Prompt` is stored empty;
+        only its hash and length are kept.
+      required: [ID, ChatID, UserInput, Model, Prompt, PromptHash, PromptLength, ResponseText, LatencyMS, CreatedAt]
+      properties:
+        ID:
+          type: string
+          format: uuid
+        ChatID:
+          type: string
+          format: uuid
+        UserInput:
+          type: string
+          description: The visitor's question.
+        Model:
+          type: string
+        Prompt:
+          type: string
+          description: Always empty; the assembled prompt is not persisted.
+        PromptHash:
+          type: string
+          description: Hex SHA-256 of the assembled prompt.
+        PromptLength:
+          type: integer
+          description: Length of the assembled prompt in runes.
+        ResponseText:
+          type: string
+          description: The assistant's answer.
+        LatencyMS:
+          type: integer
+        CreatedAt:
+          type: string
+          format: date-time
     KnowledgeBase:
       type: object
       required: [profile, skills, services, projects]

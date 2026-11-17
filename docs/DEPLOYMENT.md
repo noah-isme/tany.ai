@@ -20,7 +20,7 @@ Siapkan variabel berikut sebelum build:
 | Avatar policy | `AVATAR_ALLOWED_HOSTS` | Host HTTPS exact yang boleh dipakai sebagai URL avatar; gunakan host CDN/storage publik, bukan endpoint internal.【F:backend/internal/handlers/admin/profile.go†L70-L123】【F:backend/internal/dto/avatar.go†L1-L86】 |
 | Upload Policy | `UPLOAD_MAX_MB`, `UPLOAD_ALLOWED_MIME`, `ALLOW_SVG` | Atur kebijakan upload sesuai kebutuhan brand.【F:backend/internal/config/env.go†L147-L206】 |
 | AI Model | `AI_MODEL` | Nama model yang dicatat di log & respons chat.【F:backend/internal/config/env.go†L206-L214】 |
-| Frontend → API | `API_BASE_URL` atau `NEXT_PUBLIC_API_BASE_URL` | URL API yang digunakan Next.js (produk & staging).【F:frontend/lib/env.ts†L1-L9】 |
+| Frontend → API | `NEXT_PUBLIC_API_URL` | URL API yang digunakan Next.js (produk & staging). `API_BASE_URL` dan `NEXT_PUBLIC_API_BASE_URL` masih dibaca sebagai alias lama, tetapi `NEXT_PUBLIC_API_URL` selalu diprioritaskan. Daftar lengkap variabel frontend: `frontend/.env.example`. |
 | Frontend Origin | `FRONTEND_ORIGIN` | (Opsional) domain publik frontend untuk konfigurasi reverse proxy & CSP tambahan. |
 
 **Catatan:** simpan kredensial rahasia (JWT, Supabase, AWS) di secret manager platform Anda (GitHub Actions, Vercel, Railway, Fly.io, dsb.).

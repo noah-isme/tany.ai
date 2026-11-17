@@ -63,8 +63,9 @@ Before you begin, ensure you have the following installed:
 2. **Configure Environment**
    ```bash
    cp backend/.env.example backend/.env
+   cp frontend/.env.example frontend/.env.local
    ```
-   *Edit `backend/.env` to configure your PostgreSQL URL, `JWT_SECRET` (32+ chars), storage credentials (Supabase/S3), and `GOOGLE_GENAI_API_KEY`.*
+   *Edit `backend/.env` to configure your PostgreSQL URL, `JWT_SECRET` (32+ chars), storage credentials (Supabase/S3), and `GOOGLE_GENAI_API_KEY`. In `frontend/.env.local`, set the same `JWT_SECRET` and `NEXT_PUBLIC_API_URL`.*
 
 3. **Set up the Database**
    ```bash
@@ -110,13 +111,13 @@ pgvector, applies migrations, and waits for backend/frontend health checks.
 
 - **Backend**: Designed for [Leapcell](https://leapcell.io) or any Go-compatible PaaS. Set all environment variables defined in `backend/.env.example`.
 - **Frontend**: Optimized for [Vercel](https://vercel.com). Ensure `NEXT_PUBLIC_API_URL` and `JWT_SECRET` are configured.
-- *For detailed deployment instructions, refer to [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and [`docs/DEPLOYMENT_CHECKLIST.md`](docs/DEPLOYMENT_CHECKLIST.md).*
+- *For detailed deployment instructions, refer to [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) and [`DEPLOYMENT_CHECKLIST.md`](DEPLOYMENT_CHECKLIST.md).*
 
 ## 🔒 Environment Variables
 
 - **Backend Requires**: `POSTGRES_URL`, `JWT_SECRET`, `STORAGE_DRIVER` + storage credentials, `AI_PROVIDER` + API key.
 - **Frontend Requires**: `NEXT_PUBLIC_API_URL`, `JWT_SECRET`.
-- *See `backend/.env.example` for a comprehensive reference.*
+- *`backend/.env.example` and `frontend/.env.example` are the canonical references for every variable each app reads.*
 
 ## ⚙️ CI/CD
 

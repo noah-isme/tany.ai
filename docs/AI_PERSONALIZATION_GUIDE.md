@@ -33,9 +33,19 @@ Fase ini menambahkan memori semantik ke Tany.AI sehingga jawaban dapat meniru ga
 Untuk menjalankan reindex manual dari terminal (misal pada skrip):
 
 ```bash
-go run ./cmd/server \
-  -enable-personalization=true \
-  # jalankan server lalu trigger endpoint POST /api/admin/personalization/reindex
+# 1. Jalankan API dengan personalisasi aktif (butuh OPENAI_API_KEY di backend/.env).
+#    `make api` memuat backend/.env setelah variabel inline, jadi nilai
+#    ENABLE_PERSONALIZATION di .env (jika ada) yang menang.
+ENABLE_PERSONALIZATION=true make api
+
+# 2. Di terminal lain: login admin, lalu trigger reindex (respons 202 berisi ID job)
+TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"<admin-email>","password":"<admin-password>"}' | jq -r .accessToken)
+curl -X POST http://localhost:8080/api/admin/personalization/reindex \
+  -H "Authorization: Bearer $TOKEN"
+
+# 3. Pantau status job: GET /api/admin/jobs/{id}
 ```
 
 ## Reset Embedding

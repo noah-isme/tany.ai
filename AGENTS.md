@@ -62,7 +62,7 @@ Use the following `make` targets to run the project locally:
 
 - **Backend:** `go test ./...` (Includes unit tests + integration tests running with a Postgres service container in CI).
 - **Frontend:** `npm test` (vitest for unit tests), `npm run test:e2e` (Playwright for E2E tests).
-- **Mock Backend:** A mock backend for testing is available at `frontend/tests/mock-backend.mjs`.
+- **Mock Backend:** A mock backend for testing is available at `frontend/tests/e2e/mock-backend.mjs`.
 
 ## 7. Key Files
 
