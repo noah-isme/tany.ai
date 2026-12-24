@@ -24,8 +24,8 @@ export function ContactPanel({ profile }: ContactPanelProps) {
   }
 
   return (
-    <div className="fixed bottom-8 right-8 z-40 hidden max-w-sm flex-col gap-3 rounded-3xl border border-white/10 bg-white/10 p-4 shadow-[0_20px_45px_rgba(8,12,24,0.35)] backdrop-blur-xl lg:flex">
-      <span className="text-xs uppercase tracking-[0.32em] text-white/60">Hubungi langsung</span>
+    <div className="fixed bottom-8 right-8 z-40 hidden max-w-sm flex-col gap-3 rounded-3xl border border-border bg-foreground/10 p-4 shadow-[0_20px_45px_rgba(8,12,24,0.35)] backdrop-blur-xl lg:flex">
+      <span className="text-xs uppercase tracking-[0.32em] text-muted-foreground">Hubungi langsung</span>
       <div className="flex flex-wrap gap-3">
         {hasEmail ? (
           <Link
@@ -38,7 +38,7 @@ export function ContactPanel({ profile }: ContactPanelProps) {
         {whatsappLink ? (
           <Link
             href={whatsappLink}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/20 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-white/80 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-semibold uppercase tracking-wide text-foreground/80 transition hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
             target="_blank"
             rel="noopener noreferrer"
           >

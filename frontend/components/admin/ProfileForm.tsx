@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
+import { initialsFromName } from "@/lib/format";
 import type { ActionResult } from "@/lib/action-result";
 import type { Profile } from "@/lib/types/admin";
 import { profileSchema, type ProfileFormValues } from "@/lib/validators";
@@ -45,6 +46,9 @@ export function ProfileForm({ profile, onSubmit }: ProfileFormProps) {
   });
 
   const avatarPreview = useWatch({ control, name: "avatar_url" });
+  const nameValue = useWatch({ control, name: "name" });
+  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
+  const avatarFailed = Boolean(avatarPreview) && failedAvatar === avatarPreview;
 
   const submitHandler = (values: ProfileFormValues) => {
     setStatus(null);
@@ -122,6 +126,7 @@ export function ProfileForm({ profile, onSubmit }: ProfileFormProps) {
                 onChange={(url) => field.onChange(url)}
                 onBlur={field.onBlur}
                 disabled={isPending}
+                fallback={initialsFromName(nameValue ?? "")}
               />
             )}
           />
@@ -151,9 +156,22 @@ export function ProfileForm({ profile, onSubmit }: ProfileFormProps) {
         <div className="rounded-2xl border border-border bg-card/90 p-4 text-sm text-muted-foreground shadow-sm transition-colors supports-[backdrop-filter]:bg-card/70 supports-[backdrop-filter]:backdrop-blur">
           <p className="font-semibold text-foreground">Pratinjau Avatar</p>
           <div className="mt-3 flex items-center justify-center">
-            {avatarPreview ? (
+            {avatarPreview && avatarFailed ? (
+              <div
+                role="img"
+                aria-label="Avatar preview"
+                className="flex h-32 w-32 items-center justify-center rounded-full border border-border bg-muted text-2xl font-semibold text-foreground shadow-sm"
+              >
+                {initialsFromName(nameValue ?? "")}
+              </div>
+            ) : avatarPreview ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
+                ref={(img) => {
+                  // Catch failures that happened before hydration attached onError.
+                  if (img && img.complete && img.naturalWidth === 0) setFailedAvatar(avatarPreview);
+                }}
+                onError={() => setFailedAvatar(avatarPreview)}
                 src={avatarPreview}
                 alt="Avatar preview"
                 className="h-32 w-32 rounded-full border border-border object-cover shadow-sm"

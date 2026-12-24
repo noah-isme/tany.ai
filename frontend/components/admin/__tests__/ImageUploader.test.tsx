@@ -128,4 +128,36 @@ describe("ImageUploader", () => {
       expect(messages.length).toBeGreaterThan(0);
     });
   });
+
+  it("shows the fallback when the preview image errors", () => {
+    render(
+      <ToastProvider>
+        <ImageUploader value="https://cdn.example.com/broken.png" onChange={vi.fn()} />
+      </ToastProvider>,
+    );
+    fireEvent.error(screen.getByAltText("Pratinjau gambar"));
+    expect(screen.getByText("Gambar tidak dapat dimuat")).toBeInTheDocument();
+    expect(screen.queryByAltText("Pratinjau gambar")).not.toBeInTheDocument();
+  });
+
+  it("shows the fallback when the image already failed at mount", () => {
+    const completeDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "complete");
+    const widthDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalWidth");
+    Object.defineProperty(HTMLImageElement.prototype, "complete", { configurable: true, get: () => true });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", { configurable: true, get: () => 0 });
+    try {
+      render(
+        <ToastProvider>
+          <ImageUploader value="https://cdn.example.com/broken.png" onChange={vi.fn()} fallback="AB" />
+        </ToastProvider>,
+      );
+      expect(screen.getByText("AB")).toBeInTheDocument();
+      expect(screen.queryByAltText("Pratinjau gambar")).not.toBeInTheDocument();
+    } finally {
+      if (completeDesc) Object.defineProperty(HTMLImageElement.prototype, "complete", completeDesc);
+      else delete (HTMLImageElement.prototype as unknown as Record<string, unknown>).complete;
+      if (widthDesc) Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", widthDesc);
+      else delete (HTMLImageElement.prototype as unknown as Record<string, unknown>).naturalWidth;
+    }
+  });
 });

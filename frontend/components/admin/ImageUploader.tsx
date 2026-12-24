@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { UploadCloud, RotateCcw } from "lucide-react";
 
 import { useToast } from "@/components/admin/ToastProvider";
@@ -25,6 +25,8 @@ type ImageUploaderProps = {
   name?: string;
   accept?: string;
   disabled?: boolean;
+  /** Shown in place of the preview when the image fails to load. */
+  fallback?: ReactNode;
 };
 
 type UploadState = {
@@ -47,11 +49,13 @@ export function ImageUploader({
   name,
   accept = ACCEPTED_TYPES,
   disabled = false,
+  fallback = "Gambar tidak dapat dimuat",
 }: ImageUploaderProps) {
   const pushToast = useToast();
   const [state, setState] = useState<UploadState>(initialState);
   const [objectURL, setObjectURL] = useState<string | null>(null);
   const [lastFile, setLastFile] = useState<File | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -185,6 +189,7 @@ export function ImageUploader({
 
   const acceptLabel = useMemo(() => accept.replace(/,/g, ", "), [accept]);
   const preview = objectURL ?? value ?? "";
+  const previewFailed = Boolean(preview) && failedSrc === preview;
 
   return (
     <div className="space-y-2">
@@ -245,10 +250,17 @@ export function ImageUploader({
         </div>
       ) : null}
       <div className="flex items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-muted/50 p-2 text-xs text-muted-foreground supports-[backdrop-filter]:bg-muted/40">
-        {preview ? (
+        {previewFailed ? (
+          <span>{fallback}</span>
+        ) : preview ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            ref={(img) => {
+              // Catch failures that happened before hydration attached onError.
+              if (img && img.complete && img.naturalWidth === 0) setFailedSrc(preview);
+            }}
             src={preview}
+            onError={() => setFailedSrc(preview)}
             alt="Pratinjau gambar"
             className="max-h-40 w-full rounded-md object-cover"
           />
