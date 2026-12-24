@@ -29,6 +29,20 @@ export type BackgroundJob = {
   status: "queued" | "running" | "succeeded" | "failed";
 };
 
+export type SyncOutcome = {
+  message: string;
+  itemsUpserted: number;
+};
+
+// Subset of backend jobs.Job (backend/internal/jobs/manager.go).
+export type Job = {
+  id: string;
+  type: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  result?: { message?: string; itemsUpserted?: number };
+  error?: string;
+};
+
 export async function fetchProfile(): Promise<Profile> {
   const response = await apiFetch<{ data: Profile }>("/api/admin/profile");
   return response.data;
@@ -160,11 +174,16 @@ export async function fetchExternalSources(): Promise<PaginatedResponse<External
 
 export async function syncExternalSource(
   id: string,
-): Promise<BackgroundJob> {
-  const response = await apiFetch<{ data: BackgroundJob }>(
+): Promise<BackgroundJob | SyncOutcome> {
+  const response = await apiFetch<{ data: BackgroundJob | SyncOutcome }>(
     `/api/admin/external/sources/${id}/sync`,
     { method: "POST" },
   );
+  return response.data;
+}
+
+export async function fetchJob(id: string): Promise<Job> {
+  const response = await apiFetch<{ data: Job }>(`/api/admin/jobs/${encodeURIComponent(id)}`);
   return response.data;
 }
 

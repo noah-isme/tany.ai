@@ -2,6 +2,7 @@ import { ExternalIntegrationView } from "@/components/admin/ExternalIntegrationV
 import { fetchExternalItems, fetchExternalSources } from "@/lib/admin-api";
 
 import {
+  getJobStatusAction,
   syncExternalSourceAction,
   toggleExternalItemVisibilityAction,
 } from "./actions";
@@ -19,6 +20,7 @@ export default async function IntegrationsPage() {
       initialSources={sources.items}
       initialItems={items.items}
       syncSource={syncExternalSourceAction}
+      getJobStatus={getJobStatusAction}
       toggleItem={toggleExternalItemVisibilityAction}
     />
   );
