@@ -12,7 +12,7 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
   return (
     <label
       className={clsx(
-        "inline-flex cursor-pointer items-center gap-2",
+        "group inline-flex cursor-pointer items-center gap-2",
         disabled ? "cursor-not-allowed opacity-60" : "",
         className,
       )}
@@ -29,7 +29,7 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
         className="pointer-events-none relative inline-flex h-5 w-9 items-center rounded-full border border-border bg-muted transition-colors duration-200 peer-checked:border-primary peer-checked:bg-primary"
       >
         <span
-          className="pointer-events-none ml-1 inline-block h-3 w-3 rounded-full bg-card shadow-sm transition peer-checked:translate-x-4 peer-checked:bg-primary-foreground"
+          className="pointer-events-none ml-1 inline-block h-3 w-3 rounded-full bg-card shadow-sm transition group-has-[:checked]:translate-x-4 group-has-[:checked]:bg-primary-foreground"
         />
       </span>
     </label>

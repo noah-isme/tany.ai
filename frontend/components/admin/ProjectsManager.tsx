@@ -19,7 +19,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { clsx } from "clsx";
 import { useForm, Controller, useFieldArray, useWatch, type FieldArrayPath } from "react-hook-form";
-import { GripVertical, Pencil, Sparkles, Star, Trash2 } from "lucide-react";
+import { GripVertical, Pencil, Star, Trash2 } from "lucide-react";
 
 import type { ActionResult } from "@/lib/action-result";
 import type { Project } from "@/lib/types/admin";
@@ -174,8 +174,14 @@ export function ProjectsManager({
       ) : null}
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card/95 shadow-sm transition-colors supports-[backdrop-filter]:bg-card/80 supports-[backdrop-filter]:backdrop-blur">
-        <table className="min-w-full divide-y divide-border/60 text-sm">
-          <thead className="bg-muted/80">
+        <DndContext
+          id="projects-dnd"
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+        >
+        <table className="block w-full divide-y divide-border/60 text-sm md:table md:min-w-full">
+          <thead className="hidden bg-muted/80 md:table-header-group">
             <tr>
               <th className="px-4 py-3 text-left font-semibold text-slate-600 dark:text-slate-300">Proyek</th>
               <th className="px-4 py-3 text-left font-semibold text-slate-600 dark:text-slate-300">Ringkasan</th>
@@ -183,8 +189,7 @@ export function ProjectsManager({
               <th className="w-40 px-4 py-3 text-right font-semibold text-slate-600 dark:text-slate-300">Aksi</th>
             </tr>
           </thead>
-          <tbody>
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          <tbody className="block md:table-row-group">
               <SortableContext items={items} strategy={verticalListSortingStrategy}>
                 {projects.map((project) => (
                   <ProjectRow
@@ -198,9 +203,9 @@ export function ProjectsManager({
                   />
                 ))}
               </SortableContext>
-            </DndContext>
           </tbody>
         </table>
+        </DndContext>
       </div>
 
       {editor ? (
@@ -246,22 +251,22 @@ function ProjectRow({ project, onEdit, onDelete, onFeature, disabled, isPending 
       ref={setNodeRef}
       style={style}
       className={clsx(
-        "border-b border-border/60 last:border-b-0",
+        "block border-b border-border/60 last:border-b-0 md:table-row",
         isDragging ? "bg-primary/10" : "bg-transparent",
       )}
     >
-      <td className="px-4 py-4">
+      <td className="block px-4 pt-4 md:table-cell md:py-4">
         <div className="flex gap-3">
           <button
             type="button"
-            className="rounded-md border border-transparent p-1 text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex min-h-11 min-w-11 shrink-0 self-start items-center justify-center rounded-md border border-transparent p-1 text-muted-foreground md:min-h-0 md:min-w-0 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             {...listeners}
             {...attributes}
             aria-label="Ubah urutan"
           >
             <GripVertical className="h-4 w-4" />
           </button>
-          <div>
+          <div className="min-w-0 break-words">
             <p className="font-semibold text-foreground">{project.title}</p>
             {project.description ? (
               <p className="mt-1 text-xs text-muted-foreground">{project.description}</p>
@@ -281,7 +286,10 @@ function ProjectRow({ project, onEdit, onDelete, onFeature, disabled, isPending 
           </div>
         </div>
       </td>
-      <td className="px-4 py-4">
+      <td className="block px-4 pt-3 md:table-cell md:py-4">
+        <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:hidden">
+          Ringkasan
+        </span>
         {badges.length ? (
           <div className="flex flex-wrap gap-2 text-xs">
             {badges.map((badge) => (
@@ -302,30 +310,41 @@ function ProjectRow({ project, onEdit, onDelete, onFeature, disabled, isPending 
           <span className="text-xs text-slate-400 dark:text-slate-600">-</span>
         )}
       </td>
-      <td className="px-4 py-4 text-center">
-        <Button
-          type="button"
-          variant={project.is_featured ? "secondary" : "ghost"}
-          size="sm"
-          onClick={() => onFeature(!project.is_featured)}
-          disabled={disabled || isPending}
-        >
-          {project.is_featured ? (
-            <>
-              <Star className="h-4 w-4 text-amber-400" />
-              <span className="sr-only">Hapus featured</span>
-            </>
-          ) : (
-            <>
-              <Sparkles className="h-4 w-4" />
-              <span className="sr-only">Jadikan featured</span>
-            </>
-          )}
-        </Button>
+      <td className="block px-4 pt-3 md:table-cell md:py-4 md:text-center">
+        <div className="flex items-center gap-2 md:justify-center">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:hidden">
+            Featured
+          </span>
+          <Button
+            type="button"
+            variant={project.is_featured ? "secondary" : "ghost"}
+            size="sm"
+            className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
+            onClick={() => onFeature(!project.is_featured)}
+            disabled={disabled || isPending}
+            aria-pressed={project.is_featured}
+            title={project.is_featured ? "Hapus dari unggulan" : "Tandai unggulan"}
+          >
+            <Star
+              className={clsx(
+                "h-4 w-4",
+                project.is_featured ? "fill-amber-400 text-amber-400" : "text-muted-foreground",
+              )}
+            />
+            <span className="sr-only">{project.is_featured ? "Hapus featured" : "Jadikan featured"}</span>
+          </Button>
+        </div>
       </td>
-      <td className="px-4 py-4">
+      <td className="block px-4 py-4 md:table-cell">
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onEdit} disabled={disabled}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
+            onClick={onEdit}
+            disabled={disabled}
+          >
             <Pencil className="h-4 w-4" />
             <span className="sr-only">Edit</span>
           </Button>
@@ -335,7 +354,7 @@ function ProjectRow({ project, onEdit, onDelete, onFeature, disabled, isPending 
             size="sm"
             onClick={onDelete}
             disabled={disabled}
-            className="text-destructive hover:text-destructive"
+            className="min-h-11 min-w-11 text-destructive hover:text-destructive md:min-h-0 md:min-w-0"
           >
             <Trash2 className="h-4 w-4" />
             <span className="sr-only">Hapus</span>

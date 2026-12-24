@@ -23,6 +23,7 @@ import { BadgeCheck, GripVertical, Pencil, Trash2 } from "lucide-react";
 
 import type { ActionResult } from "@/lib/action-result";
 import type { Service } from "@/lib/types/admin";
+import { formatPriceRange } from "@/lib/format";
 import { serviceSchema, type ServiceFormValues } from "@/lib/validators";
 
 import { Button } from "./ui/button";
@@ -173,17 +174,22 @@ export function ServicesManager({
       ) : null}
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card/95 shadow-sm transition-colors supports-[backdrop-filter]:bg-card/80 supports-[backdrop-filter]:backdrop-blur">
-        <table className="min-w-full divide-y divide-border/60 text-sm">
-          <thead className="bg-muted/80">
-            <tr>
-              <th className="px-4 py-3 text-left font-semibold text-muted-foreground">Layanan</th>
-              <th className="px-4 py-3 text-left font-semibold text-muted-foreground">Harga</th>
-              <th className="px-4 py-3 text-center font-semibold text-muted-foreground">Status</th>
-              <th className="w-40 px-4 py-3 text-right font-semibold text-muted-foreground">Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        <DndContext
+          id="services-dnd"
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+        >
+          <table className="block min-w-full divide-y divide-border/60 text-sm md:table">
+            <thead className="hidden bg-muted/80 md:table-header-group">
+              <tr>
+                <th className="px-4 py-3 text-left font-semibold text-muted-foreground">Layanan</th>
+                <th className="px-4 py-3 text-left font-semibold text-muted-foreground">Harga</th>
+                <th className="px-4 py-3 text-center font-semibold text-muted-foreground">Status</th>
+                <th className="w-40 px-4 py-3 text-right font-semibold text-muted-foreground">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="block md:table-row-group">
               <SortableContext items={items} strategy={verticalListSortingStrategy}>
                 {services.map((service) => (
                   <ServiceRow
@@ -197,9 +203,9 @@ export function ServicesManager({
                   />
                 ))}
               </SortableContext>
-            </DndContext>
-          </tbody>
-        </table>
+            </tbody>
+          </table>
+        </DndContext>
       </div>
 
       {editor ? (
@@ -234,30 +240,34 @@ function ServiceRow({ service, onEdit, onDelete, onToggle, disabled, isPending }
     transition,
   };
 
-  const priceRange = formatPriceRange(service);
+  const priceRange = formatPriceRange({
+    min: service.price_min,
+    max: service.price_max,
+    currency: service.currency,
+  });
 
   return (
     <tr
       ref={setNodeRef}
       style={style}
       className={clsx(
-        "border-b border-border/60 last:border-b-0",
+        "block border-b border-border/60 last:border-b-0 md:table-row",
         isDragging ? "bg-primary/10" : "bg-transparent",
       )}
     >
-      <td className="px-4 py-4">
+      <td className="block px-4 py-3 md:table-cell md:py-4">
         <div className="flex gap-3">
           <button
             type="button"
-            className="rounded-md border border-transparent p-1 text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-transparent p-1 text-muted-foreground md:min-h-0 md:min-w-0 transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             {...listeners}
             {...attributes}
             aria-label="Ubah urutan"
           >
             <GripVertical className="h-4 w-4" />
           </button>
-          <div>
-            <p className="font-semibold text-foreground">{service.name}</p>
+          <div className="min-w-0">
+            <p className="break-words font-semibold text-foreground">{service.name}</p>
             {service.description ? (
               <p className="mt-1 text-xs text-muted-foreground">{service.description}</p>
             ) : null}
@@ -269,8 +279,13 @@ function ServiceRow({ service, onEdit, onDelete, onToggle, disabled, isPending }
           </div>
         </div>
       </td>
-      <td className="px-4 py-4 text-sm text-muted-foreground">{priceRange}</td>
-      <td className="px-4 py-4 text-center">
+      <td className="block px-4 py-2 text-sm text-muted-foreground md:table-cell md:py-4">
+        <span className="mr-2 text-xs font-semibold md:hidden">Harga:</span>
+        {priceRange}
+      </td>
+      <td className="block px-4 py-2 md:table-cell md:py-4 md:text-center">
+        <span className="mr-2 text-xs font-semibold text-muted-foreground md:hidden">Status:</span>
+        <span className="inline-flex items-center gap-2">
         <Switch
           checked={service.is_active}
           onChange={(event) => {
@@ -280,10 +295,12 @@ function ServiceRow({ service, onEdit, onDelete, onToggle, disabled, isPending }
           disabled={disabled || isPending}
           aria-label={`Toggle status layanan ${service.name}`}
         />
+        <span className="text-xs text-muted-foreground">{service.is_active ? "Aktif" : "Nonaktif"}</span>
+        </span>
       </td>
-      <td className="px-4 py-4">
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={onEdit} disabled={disabled}>
+      <td className="block px-4 py-3 md:table-cell md:py-4">
+        <div className="flex justify-start gap-2 md:justify-end">
+          <Button type="button" variant="ghost" size="sm" onClick={onEdit} disabled={disabled} className="min-h-11 min-w-11 md:min-h-0 md:min-w-0">
             <Pencil className="h-4 w-4" />
             <span className="sr-only">Edit</span>
           </Button>
@@ -293,7 +310,7 @@ function ServiceRow({ service, onEdit, onDelete, onToggle, disabled, isPending }
             size="sm"
             onClick={onDelete}
             disabled={disabled}
-            className="text-destructive hover:text-destructive"
+            className="min-h-11 min-w-11 text-destructive hover:text-destructive md:min-h-0 md:min-w-0"
           >
             <Trash2 className="h-4 w-4" />
             <span className="sr-only">Hapus</span>
@@ -452,21 +469,4 @@ function Field({ label, error, children, className }: FieldProps) {
       ) : null}
     </label>
   );
-}
-
-function formatPriceRange(service: Service): string {
-  const hasMin = typeof service.price_min === "number";
-  const hasMax = typeof service.price_max === "number";
-  const currency = service.currency || "IDR";
-  const formatter = new Intl.NumberFormat("id-ID");
-  if (hasMin && hasMax) {
-    return `${currency} ${formatter.format(service.price_min!)} – ${formatter.format(service.price_max!)}`;
-  }
-  if (hasMin) {
-    return `Mulai ${currency} ${formatter.format(service.price_min!)}`;
-  }
-  if (hasMax) {
-    return `Hingga ${currency} ${formatter.format(service.price_max!)}`;
-  }
-  return "Hubungi untuk harga";
 }

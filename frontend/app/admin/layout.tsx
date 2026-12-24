@@ -29,7 +29,7 @@ export default async function AdminLayout({ children }: AdminLayoutProps) {
         </a>
         <div className="flex min-h-screen bg-background text-foreground transition-colors duration-300">
           <AdminSidebar email={user.email} />
-          <div className="flex flex-1 flex-col">
+          <div className="flex min-w-0 flex-1 flex-col">
             <AdminHeader email={user.email} />
             <main id="admin-main" className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
               {children}

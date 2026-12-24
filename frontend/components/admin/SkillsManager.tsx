@@ -185,9 +185,9 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
       ) : null}
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card/95 shadow-sm transition-colors supports-[backdrop-filter]:bg-card/80 supports-[backdrop-filter]:backdrop-blur">
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <table className="min-w-full divide-y divide-border/60 text-sm">
-            <thead className="bg-muted/80">
+        <DndContext id="skills-dnd" sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          <table className="block w-full divide-y md:table md:min-w-full divide-border/60 text-sm">
+            <thead className="hidden bg-muted/80 md:table-header-group">
               <tr>
                 <th scope="col" className="px-4 py-3 text-left font-semibold text-muted-foreground">
                   Skill
@@ -197,7 +197,7 @@ export function SkillsManager({ initialSkills, createSkill, updateSkill, deleteS
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="block md:table-row-group">
               <SortableContext items={items} strategy={verticalListSortingStrategy}>
                 {skills.map((skill, index) => (
                   <SkillRow
@@ -266,15 +266,15 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
       ref={setNodeRef}
       style={style}
       className={clsx(
-        "border-b border-border/60 last:border-b-0",
+        "block border-b border-border/60 last:border-b-0 md:table-row",
         isDragging ? "bg-primary/10" : "bg-transparent",
       )}
     >
-      <td className="px-4 py-3">
+      <td className="block px-4 py-2 md:table-cell md:py-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            className="rounded-md border border-transparent p-1 text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-transparent p-1 md:min-h-0 md:min-w-0 text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             {...listeners}
             {...attributes}
             aria-label="Ubah urutan"
@@ -292,12 +292,13 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
           )}
         </div>
       </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-end gap-2">
+      <td className="block px-4 py-2 md:table-cell md:py-3">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
             variant="ghost"
             size="sm"
+          className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
             onClick={() => onMove(skill.id, "up")}
             disabled={disabled || !canMoveUp}
             aria-label="Pindah ke atas"
@@ -309,6 +310,7 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
             type="button"
             variant="ghost"
             size="sm"
+          className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
             onClick={() => onMove(skill.id, "down")}
             disabled={disabled || !canMoveDown}
             aria-label="Pindah ke bawah"
@@ -322,13 +324,20 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
                 type="button"
                 variant="secondary"
                 size="sm"
+              className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
                 onClick={save}
                 disabled={isPending || draft.trim().length === 0}
               >
                 <Check className="h-4 w-4" />
                 <span className="sr-only">Simpan</span>
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={cancelEdit}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={cancelEdit}
+                className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
+              >
                 <XCircle className="h-4 w-4" />
                 <span className="sr-only">Batal</span>
               </Button>
@@ -339,6 +348,7 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="min-h-11 min-w-11 md:min-h-0 md:min-w-0"
                 onClick={beginEdit}
                 disabled={disabled}
               >
@@ -351,7 +361,7 @@ function SkillRow({ skill, onUpdate, onDelete, onMove, canMoveUp, canMoveDown, d
                 size="sm"
                 onClick={() => onDelete(skill.id)}
                 disabled={disabled}
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive min-h-11 min-w-11 md:min-h-0 md:min-w-0"
               >
                 <Trash2 className="h-4 w-4" />
                 <span className="sr-only">Hapus</span>

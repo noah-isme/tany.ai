@@ -15,9 +15,9 @@ export default async function PersonalizationPage() {
   return (
     <div className="space-y-6">
       <header className="space-y-2">
-        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">AI Personalization</h1>
+        <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">Personalisasi AI</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Atur embedding persona, bobot gaya tulisan, dan lakukan reindex untuk menjaga relevansi respons Tany.AI.
+          Atur seberapa kuat gaya bicara khusus dipakai AI, dan segarkan data pendukungnya agar jawaban Tany.AI tetap relevan.
         </p>
       </header>
 
