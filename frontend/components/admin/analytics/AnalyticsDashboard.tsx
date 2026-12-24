@@ -16,12 +16,8 @@ import {
 } from "recharts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  AnalyticsFilter,
-  fetchAnalyticsEvents,
-  fetchAnalyticsLeads,
-  fetchAnalyticsSummary,
-} from "@/lib/admin-api";
+import type { AnalyticsFilter } from "@/lib/admin-api";
+import type { ActionResult } from "@/lib/action-result";
 import type {
   AnalyticsEvent,
   AnalyticsSummary,
@@ -31,29 +27,44 @@ import {
   buildDailyChart,
   buildProviderChart,
   calculateSummaryMetrics,
+  hasSeriesData,
 } from "./utils";
 
 const AUTO_REFRESH_INTERVAL = 5 * 60 * 1000; // 5 minutes
 const PROVIDER_COLORS = ["#6366f1", "#22c55e", "#f97316", "#a855f7", "#0ea5e9", "#ef4444"];
 
-type AnalyticsDashboardProps = {
-  initialSummary: AnalyticsSummary;
-  initialEvents: PaginatedResponse<AnalyticsEvent>;
-  initialLeads: PaginatedResponse<AnalyticsEvent>;
-  defaultRange: { from: string; to: string };
+type FetchState = {
+  summary: AnalyticsSummary | null;
+  events: PaginatedResponse<AnalyticsEvent>;
+  leads: PaginatedResponse<AnalyticsEvent>;
 };
+
+type AnalyticsDashboardProps = {
+  initialData: {
+    summary: AnalyticsSummary;
+    events: PaginatedResponse<AnalyticsEvent>;
+    leads: PaginatedResponse<AnalyticsEvent>;
+  } | null;
+  initialError?: string | null;
+  initialFetchedAt: string;
+  defaultRange: { from: string; to: string };
+  fetchAnalytics: (
+    filter: AnalyticsFilter,
+  ) => Promise<ActionResult<{
+    summary: AnalyticsSummary;
+    events: PaginatedResponse<AnalyticsEvent>;
+    leads: PaginatedResponse<AnalyticsEvent>;
+  }>>;
+};
+
+const EMPTY_PAGE: PaginatedResponse<AnalyticsEvent> = { items: [], page: 1, limit: 25, total: 0 };
+const REFRESH_FALLBACK_ERROR = "Gagal memuat data analytics.";
 
 type FilterState = {
   from: string;
   to: string;
   provider: string;
   source: string;
-};
-
-type FetchState = {
-  summary: AnalyticsSummary;
-  events: PaginatedResponse<AnalyticsEvent>;
-  leads: PaginatedResponse<AnalyticsEvent>;
 };
 
 function toAnalyticsDate(value: string): string {
@@ -76,16 +87,28 @@ function formatLatency(value: number): string {
   return `${value}ms`;
 }
 
+const NO_DATA = "–";
+const CHART_INITIAL_DIMENSION = { width: 320, height: 256 };
+
+function EmptyChart() {
+  return (
+    <div className="flex h-full w-full items-center justify-center rounded-xl border border-dashed border-slate-200 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+      Belum ada data untuk rentang ini
+    </div>
+  );
+}
+
 function formatDateLabel(value: string): string {
   const date = new Date(value);
   return date.toLocaleDateString("id-ID", { month: "short", day: "numeric" });
 }
 
 export function AnalyticsDashboard({
-  initialSummary,
-  initialEvents,
-  initialLeads,
+  initialData,
+  initialError = null,
+  initialFetchedAt,
   defaultRange,
+  fetchAnalytics,
 }: AnalyticsDashboardProps) {
   const [filters, setFilters] = useState<FilterState>({
     from: defaultRange.from.split("T")[0],
@@ -94,12 +117,13 @@ export function AnalyticsDashboard({
     source: "",
   });
   const [state, setState] = useState<FetchState>({
-    summary: initialSummary,
-    events: initialEvents,
-    leads: initialLeads,
+    summary: initialData?.summary ?? null,
+    events: initialData?.events ?? EMPTY_PAGE,
+    leads: initialData?.leads ?? EMPTY_PAGE,
   });
   const [loading, setLoading] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const [error, setError] = useState<string | null>(initialError);
+  const [lastUpdated, setLastUpdated] = useState<Date>(() => new Date(initialFetchedAt));
   const initialLoad = useRef(true);
 
   const providerOptions = useMemo(
@@ -122,6 +146,10 @@ export function AnalyticsDashboard({
     [state.summary],
   );
 
+  const hasDailyChats = hasSeriesData(dailyChartData, "totalChats");
+  const hasConversions = hasSeriesData(dailyChartData, "conversions");
+  const hasProviderChats = hasSeriesData(providerChartData, "totalChats");
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
@@ -131,17 +159,20 @@ export function AnalyticsDashboard({
         provider: filters.provider || undefined,
         source: filters.source || undefined,
       };
-      const [summary, events, leads] = await Promise.all([
-        fetchAnalyticsSummary(request),
-        fetchAnalyticsEvents({ ...request, limit: 25, page: 1 }),
-        fetchAnalyticsLeads({ ...request, limit: 25, page: 1 }),
-      ]);
-      setState({ summary, events, leads });
-      setLastUpdated(new Date());
+      const result = await fetchAnalytics(request);
+      if (result.success) {
+        setState(result.data);
+        setLastUpdated(new Date());
+        setError(null);
+      } else {
+        setError(result.error || REFRESH_FALLBACK_ERROR);
+      }
+    } catch {
+      setError(REFRESH_FALLBACK_ERROR);
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, fetchAnalytics]);
 
   useEffect(() => {
     if (initialLoad.current) {
@@ -179,11 +210,39 @@ export function AnalyticsDashboard({
             setiap 5 menit
           </span>
           <span className="text-slate-400 dark:text-slate-500">
-            Terakhir diperbarui: {lastUpdated.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
+            Terakhir diperbarui:{" "}
+            {lastUpdated.toLocaleTimeString("id-ID", {
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: "Asia/Jakarta",
+            })}{" "}
+            WIB
           </span>
+          {error && (
+            <span className="text-amber-600 dark:text-amber-400" data-testid="analytics-stale">
+              · data usang
+            </span>
+          )}
           {loading && <span className="text-indigo-500">· Memuat data…</span>}
         </div>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={loading}
+            className="rounded-md border border-rose-400 px-3 py-1 text-xs font-medium hover:bg-rose-100 disabled:opacity-60 dark:border-rose-700 dark:hover:bg-rose-900/40"
+          >
+            Coba lagi
+          </button>
+        </div>
+      )}
 
       <section className="rounded-2xl border border-slate-200 bg-white/80 p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900/70">
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -195,14 +254,18 @@ export function AnalyticsDashboard({
           <div className="rounded-xl border border-slate-200/60 bg-white/90 p-4 dark:border-slate-700/60 dark:bg-slate-900/70">
             <p className="text-xs uppercase tracking-[0.35em] text-slate-400">Rata-rata Latensi</p>
             <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {summaryMetrics.avgResponse.toFixed(0)} ms
+              {summaryMetrics.hasData ? `${summaryMetrics.avgResponse.toFixed(0)} ms` : NO_DATA}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Hitung dari semua interaksi</p>
           </div>
           <div className="rounded-xl border border-slate-200/60 bg-white/90 p-4 dark:border-slate-700/60 dark:bg-slate-900/70">
             <p className="text-xs uppercase tracking-[0.35em] text-slate-400">Success Rate</p>
-            <p className="mt-3 text-2xl font-semibold text-emerald-500">
-              {formatPercent(summaryMetrics.successRate)}
+            <p
+              className={`mt-3 text-2xl font-semibold ${
+                summaryMetrics.hasData ? "text-emerald-500" : "text-slate-500 dark:text-slate-400"
+              }`}
+            >
+              {summaryMetrics.hasData ? formatPercent(summaryMetrics.successRate) : NO_DATA}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Respons AI tanpa fallback</p>
           </div>
@@ -210,7 +273,7 @@ export function AnalyticsDashboard({
             <p className="text-xs uppercase tracking-[0.35em] text-slate-400">Konversi</p>
             <p className="mt-3 text-2xl font-semibold text-slate-900 dark:text-slate-100">{summaryMetrics.conversions}</p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Conversion rate {formatPercent(summaryMetrics.conversionRate)} · {summaryMetrics.uniqueSessions} sesi chat
+              Conversion rate {summaryMetrics.hasData ? formatPercent(summaryMetrics.conversionRate) : NO_DATA} · {summaryMetrics.uniqueSessions} sesi chat
               {summaryMetrics.uniqueUsers > 0 ? ` · ${summaryMetrics.uniqueUsers} pengguna teridentifikasi` : ""}
             </p>
           </div>
@@ -225,31 +288,31 @@ export function AnalyticsDashboard({
               Sesuaikan periode analisis, sumber, dan provider untuk mempersempit insight.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <label className="flex flex-col gap-1">
+          <div className="flex w-full min-w-0 flex-col gap-3 text-xs sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+            <label className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
               <span className="text-slate-500">Dari</span>
               <input
                 type="date"
                 value={filters.from}
                 onChange={(event) => handleFilterChange("from", event.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
               <span className="text-slate-500">Sampai</span>
               <input
                 type="date"
                 value={filters.to}
                 onChange={(event) => handleFilterChange("to", event.target.value)}
-                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
               <span className="text-slate-500">Provider</span>
               <select
                 value={filters.provider}
                 onChange={(event) => handleFilterChange("provider", event.target.value)}
-                className="min-w-[140px] rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="w-full min-w-0 rounded-md sm:min-w-[140px] border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <option value="">Semua provider</option>
                 {providerOptions.map((provider) => (
@@ -259,13 +322,13 @@ export function AnalyticsDashboard({
                 ))}
               </select>
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex w-full min-w-0 flex-col gap-1 sm:w-auto">
               <span className="text-slate-500">Sumber</span>
               <input
                 value={filters.source}
                 onChange={(event) => handleFilterChange("source", event.target.value)}
                 placeholder="mis. landing-page"
-                className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               />
             </label>
           </div>
@@ -282,8 +345,9 @@ export function AnalyticsDashboard({
               </p>
             </div>
           </div>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="mt-4 h-64 w-full min-w-0">
+            {hasDailyChats ? (
+<ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={CHART_INITIAL_DIMENSION}>
               <LineChart data={dailyChartData} margin={{ top: 10, right: 40, bottom: 0, left: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="date" tickFormatter={formatDateLabel} stroke="#94a3b8" />
@@ -319,6 +383,9 @@ export function AnalyticsDashboard({
                 />
               </LineChart>
             </ResponsiveContainer>
+) : (
+<EmptyChart />
+)}
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white/80 p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900/70">
@@ -326,8 +393,9 @@ export function AnalyticsDashboard({
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Bandingkan distribusi chat dan success rate antar provider model.
           </p>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="mt-4 h-64 w-full min-w-0">
+            {hasProviderChats ? (
+<ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={CHART_INITIAL_DIMENSION}>
               <PieChart>
                 <Pie
                   data={providerChartData}
@@ -352,6 +420,9 @@ export function AnalyticsDashboard({
                 />
               </PieChart>
             </ResponsiveContainer>
+) : (
+<EmptyChart />
+)}
           </div>
           <ul className="mt-4 space-y-2 text-sm">
             {providerChartData.length === 0 && (
@@ -380,8 +451,9 @@ export function AnalyticsDashboard({
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Monitor sumber lead terbaru dan konversi yang berasal dari chat.
         </p>
-        <div className="mt-4 h-64">
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="mt-4 h-64 w-full min-w-0">
+          {hasConversions ? (
+<ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={CHART_INITIAL_DIMENSION}>
             <BarChart data={dailyChartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey="date" tickFormatter={formatDateLabel} stroke="#94a3b8" />
@@ -393,6 +465,9 @@ export function AnalyticsDashboard({
               <Bar dataKey="conversions" name="Konversi" fill="#6366f1" radius={[6, 6, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
+) : (
+<EmptyChart />
+)}
         </div>
         <div className="mt-6 overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">

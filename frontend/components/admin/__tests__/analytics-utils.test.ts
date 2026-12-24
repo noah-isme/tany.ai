@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { AnalyticsSummary } from "@/lib/types/admin";
-import { buildDailyChart, buildProviderChart, calculateSummaryMetrics } from "../analytics/utils";
+import {
+  buildDailyChart,
+  buildProviderChart,
+  calculateSummaryMetrics,
+  hasSeriesData,
+} from "../analytics/utils";
 
 describe("analytics utils", () => {
   const summary: AnalyticsSummary = {
@@ -70,5 +75,30 @@ describe("analytics utils", () => {
       { provider: "gemini", totalChats: 12, successRate: 90 },
       { provider: "mock", totalChats: 8, successRate: 75 },
     ]);
+  });
+
+  it("flags hasData true when there are chats", () => {
+    expect(calculateSummaryMetrics(summary).hasData).toBe(true);
+  });
+
+  it("flags no data for missing summary or zero chats", () => {
+    expect(calculateSummaryMetrics(null).hasData).toBe(false);
+    expect(calculateSummaryMetrics(undefined).hasData).toBe(false);
+    const empty = calculateSummaryMetrics({ ...summary, totalChats: 0, conversions: 0 });
+    expect(empty.hasData).toBe(false);
+    expect(empty.conversionRate).toBe(0);
+  });
+
+  it("detects empty or all-zero chart series", () => {
+    expect(hasSeriesData([], "totalChats" as never)).toBe(false);
+    const zero = buildDailyChart({
+      ...summary,
+      daily: summary.daily.map((d) => ({ ...d, totalChats: 0, conversions: 0 })),
+    });
+    expect(hasSeriesData(zero, "totalChats")).toBe(false);
+    expect(hasSeriesData(zero, "conversions")).toBe(false);
+    const filled = buildDailyChart(summary);
+    expect(hasSeriesData(filled, "totalChats")).toBe(true);
+    expect(hasSeriesData(buildProviderChart(summary), "totalChats")).toBe(true);
   });
 });

@@ -1,9 +1,5 @@
 import { AnalyticsDashboard } from "@/components/admin/analytics/AnalyticsDashboard";
-import {
-  fetchAnalyticsEvents,
-  fetchAnalyticsLeads,
-  fetchAnalyticsSummary,
-} from "@/lib/admin-api";
+import { fetchAnalyticsAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -13,18 +9,26 @@ export default async function AnalyticsPage() {
   const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6));
   const fromDate = from.toISOString().slice(0, 10);
 
-  const [summary, events, leads] = await Promise.all([
-    fetchAnalyticsSummary({ from: fromDate, to: toDate }),
-    fetchAnalyticsEvents({ from: fromDate, to: toDate, limit: 25, page: 1 }),
-    fetchAnalyticsLeads({ from: fromDate, to: toDate, limit: 25, page: 1 }),
-  ]);
+  let initialData = null;
+  let initialError: string | null = null;
+  try {
+    const result = await fetchAnalyticsAction({ from: fromDate, to: toDate });
+    if (result.success) {
+      initialData = result.data;
+    } else {
+      initialError = result.error;
+    }
+  } catch (error) {
+    initialError = error instanceof Error && error.message ? error.message : "Gagal memuat data analytics.";
+  }
 
   return (
     <AnalyticsDashboard
-      initialSummary={summary}
-      initialEvents={events}
-      initialLeads={leads}
-    defaultRange={{ from: fromDate, to: toDate }}
+      initialData={initialData}
+      initialError={initialError}
+      initialFetchedAt={now.toISOString()}
+      defaultRange={{ from: fromDate, to: toDate }}
+      fetchAnalytics={fetchAnalyticsAction}
     />
   );
 }

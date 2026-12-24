@@ -8,6 +8,7 @@ type SummaryMetrics = {
   uniqueUsers: number;
   uniqueSessions: number;
   conversionRate: number;
+  hasData: boolean;
 };
 
 type DailyChartPoint = {
@@ -34,6 +35,7 @@ export function calculateSummaryMetrics(summary?: AnalyticsSummary | null): Summ
     uniqueUsers: summary?.uniqueUsers ?? 0,
     uniqueSessions: summary?.uniqueSessions ?? summary?.uniqueUsers ?? 0,
     conversionRate: chats === 0 ? 0 : conversions / chats,
+    hasData: chats > 0,
   };
 }
 
@@ -53,4 +55,11 @@ export function buildProviderChart(summary?: AnalyticsSummary | null): ProviderC
     totalChats: stats.totalChats,
     successRate: stats.successRate * 100,
   }));
+}
+
+export function hasSeriesData<T extends object>(points: T[], key: keyof T): boolean {
+  return points.some((point) => {
+    const value = point[key];
+    return typeof value === "number" && value > 0;
+  });
 }
