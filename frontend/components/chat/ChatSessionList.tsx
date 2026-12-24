@@ -43,14 +43,14 @@ export function ChatSessionList({
   );
 
   const content = (
-    <div className="flex h-full flex-col bg-[#0f172a]/95 backdrop-blur-xl border-r border-white/10 w-[280px]">
-      <div className="p-4 border-b border-white/10 flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+    <div className="flex h-full flex-col bg-card/95 backdrop-blur-xl border-r border-border w-[280px]">
+      <div className="p-4 border-b border-border flex items-center justify-between">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-cyan-700 dark:text-cyan-300 flex items-center gap-2">
           <Clock className="w-4 h-4" /> Riwayat
         </h2>
         <button
           onClick={onClose}
-          className="md:hidden p-2 text-white/50 hover:text-white transition-colors"
+          className="md:hidden p-2 text-muted-foreground hover:text-foreground transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -59,7 +59,7 @@ export function ChatSessionList({
       <div className="p-3">
         <button
           onClick={onNewChat}
-          className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-100 hover:bg-cyan-500/20 transition-colors"
+          className="w-full flex items-center gap-2 px-4 py-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-800 dark:text-cyan-100 hover:bg-cyan-500/20 transition-colors"
         >
           <Plus className="w-4 h-4" />
           <span className="text-sm font-medium">Percakapan Baru</span>
@@ -82,20 +82,20 @@ export function ChatSessionList({
                   onClick={() => onSelectSession(session.id)}
                   className={`w-full text-left flex items-start gap-3 px-3 py-3 rounded-xl transition-all duration-200 ${
                     isActive
-                      ? "bg-white/10 border border-white/15"
-                      : "hover:bg-white/5 border border-transparent"
+                      ? "bg-foreground/10 border border-border"
+                      : "hover:bg-foreground/5 border border-transparent"
                   }`}
                 >
                   <MessageSquare
                     className={`w-4 h-4 mt-0.5 shrink-0 ${
-                      isActive ? "text-cyan-300" : "text-white/40"
+                      isActive ? "text-cyan-700 dark:text-cyan-300" : "text-muted-foreground"
                     }`}
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-white/90 truncate">
+                    <p className="text-sm font-medium text-foreground truncate">
                       {session.title || "Percakapan baru"}
                     </p>
-                    <p className="text-xs text-white/40 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       {formatRelativeTime(session.updatedAt)}
                     </p>
                   </div>
@@ -105,7 +105,7 @@ export function ChatSessionList({
                     e.stopPropagation();
                     onDeleteSession(session.id);
                   }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 opacity-0 group-hover:opacity-100 text-white/40 hover:text-red-400 transition-all duration-200 focus:opacity-100"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-2 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-all duration-200 focus:opacity-100"
                   aria-label="Delete session"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -115,7 +115,7 @@ export function ChatSessionList({
           })}
         </AnimatePresence>
         {sessions.length === 0 && (
-          <div className="p-4 text-center text-white/40 text-sm">
+          <div className="p-4 text-center text-muted-foreground text-sm">
             Belum ada riwayat percakapan
           </div>
         )}
@@ -150,7 +150,7 @@ export function ChatSessionList({
       </AnimatePresence>
 
       {/* Desktop Sidebar */}
-      <div className="hidden md:block h-full flex-shrink-0">
+      <div className="hidden md:block self-stretch flex-shrink-0">
         {content}
       </div>
     </>

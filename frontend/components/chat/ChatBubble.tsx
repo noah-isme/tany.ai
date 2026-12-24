@@ -25,12 +25,12 @@ export function ChatBubble({ message }: { message: ChatMessage }) {
   const bubbleClass = isUser
     ? "bg-gradient-to-r from-violet-500 to-cyan-400 text-white shadow"
     : isAssistant
-      ? "bg-white/90 text-slate-900 shadow-sm"
-      : "bg-slate-900/90 text-slate-50";
+      ? "bg-muted text-foreground shadow-sm"
+      : "bg-card text-card-foreground border border-border";
 
   return (
     <div className={`flex w-full flex-col gap-1 ${alignment}`}>
-      <span className="text-[10px] uppercase tracking-[0.32em] text-white/40">
+      <span className="text-[10px] uppercase tracking-[0.32em] text-muted-foreground">
         {roleLabel[message.role]}
         {timestamp ? ` · ${timestamp}` : ""}
       </span>

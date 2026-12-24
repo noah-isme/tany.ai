@@ -38,6 +38,17 @@ function buildAssistSnippet(base: KnowledgeBase): string {
   return `${intro} ${serviceText} ${projectText}`;
 }
 
+function toChatMessages(
+  msgs: Awaited<ReturnType<typeof getSessionMessages>>,
+): ChatMessage[] {
+  return msgs.map((m) => ({
+    id: m.id,
+    role: m.userInput ? "user" : "assistant",
+    content: m.userInput || m.responseText,
+    createdAt: new Date(m.createdAt),
+  }));
+}
+
 type ChatWindowProps = {
   initialKnowledge?: KnowledgeBase | null;
 };
@@ -46,7 +57,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   const shouldReduceMotion = useReducedMotion();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [, setIsStreaming] = useState(false);
   const [chatId, setChatId] = useState<string | null>(null);
   const [knowledge, setKnowledge] = useState<KnowledgeBase | null>(initialKnowledge);
   const [knowledgeError, setKnowledgeError] = useState<string | null>(null);
@@ -57,6 +68,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   
   const containerRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const interactedRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -73,24 +85,32 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   const loadSessionMessages = async (id: string) => {
     try {
       const msgs = await getSessionMessages(id);
-      const convertedMsgs: ChatMessage[] = msgs.map(m => ({
-        id: m.id,
-        role: m.userInput ? "user" : "assistant",
-        content: m.userInput || m.responseText,
-        createdAt: new Date(m.createdAt),
-      }));
-      setMessages(convertedMsgs);
-    } catch (err) {
+      setMessages(toChatMessages(msgs));
+    } catch {
       // Error loading messages
     }
   };
 
   useEffect(() => {
     const lastSessionId = localStorage.getItem("tany_last_session");
-    if (lastSessionId) {
-      setChatId(lastSessionId);
-      loadSessionMessages(lastSessionId);
-    }
+    if (!lastSessionId) return;
+    let active = true;
+    getSessionMessages(lastSessionId)
+      .then((msgs) => {
+        // Skip if the user already started or switched a conversation meanwhile.
+        if (!active || interactedRef.current) return;
+        setChatId(lastSessionId);
+        setMessages(toChatMessages(msgs));
+      })
+      .catch(() => {
+        if (!active) return;
+        if (localStorage.getItem("tany_last_session") === lastSessionId) {
+          localStorage.removeItem("tany_last_session");
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -119,6 +139,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   }, [initialKnowledge]);
 
   const handleSend = async (question: string) => {
+    interactedRef.current = true;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
@@ -165,7 +186,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
             listSessions().then(setSessions).catch(() => {});
           }
         },
-        onError: (err) => {
+        onError: () => {
           if (abortController.signal.aborted) return;
           setIsStreaming(false);
           setMessages((previous) => {
@@ -226,6 +247,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   };
 
   const handleNewChat = () => {
+    interactedRef.current = true;
     setMessages([]);
     setChatId(null);
     localStorage.removeItem("tany_last_session");
@@ -235,6 +257,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   };
 
   const handleSelectSession = (id: string) => {
+    interactedRef.current = true;
     setChatId(id);
     loadSessionMessages(id);
     if (window.innerWidth < 768) {
@@ -249,7 +272,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
       if (chatId === id) {
         handleNewChat();
       }
-    } catch (err) {
+    } catch {
       // Failed to delete
     }
   };
@@ -257,7 +280,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
   const showSkeleton = !knowledge && !knowledgeError;
 
   return (
-    <div className="flex h-full w-full relative">
+    <div className="flex h-full w-full flex-1 relative">
       <ChatSessionList
         sessions={sessions}
         activeSessionId={chatId}
@@ -270,26 +293,26 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
       <div className="flex flex-1 flex-col gap-4 h-full relative pl-0 md:pl-6 overflow-hidden min-w-0">
         <button
           onClick={() => setShowSessions(true)}
-          className="md:hidden absolute left-0 top-0 z-10 p-2 text-white/50 hover:text-white bg-white/5 rounded-xl border border-white/10"
+          className="md:hidden absolute left-0 top-0 z-10 p-2 text-muted-foreground hover:text-foreground bg-foreground/5 rounded-xl border border-border"
         >
           <History className="w-5 h-5" />
         </button>
       <div
         ref={containerRef}
-        className="flex-1 space-y-4 overflow-y-auto rounded-3xl border border-white/10 bg-white/5 p-5 shadow-inner shadow-black/20"
+        className="flex-1 space-y-4 overflow-y-auto rounded-3xl border border-border bg-foreground/5 p-5 shadow-inner shadow-black/20"
       >
         {assistSnippet ? (
           <motion.div
             initial={shouldReduceMotion ? false : { opacity: 0, y: -12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={shouldReduceMotion ? { duration: 0 } : { type: "spring", stiffness: 300, damping: 22 }}
-            className="rounded-3xl border border-cyan-400/20 bg-gradient-to-r from-cyan-500/10 via-white/10 to-purple-500/10 p-4 text-sm leading-relaxed text-white/80 shadow-md backdrop-blur-md"
+            className="rounded-3xl border border-cyan-400/20 bg-gradient-to-r from-cyan-500/10 via-foreground/10 to-purple-500/10 p-4 text-sm leading-relaxed text-foreground/80 shadow-md backdrop-blur-md"
           >
             {assistSnippet}
           </motion.div>
         ) : null}
         {knowledgeError ? (
-          <div className="rounded-3xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-200">
+          <div className="rounded-3xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-700 dark:text-red-200">
             {knowledgeError}
           </div>
         ) : null}
@@ -321,7 +344,7 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
                 disabled={isLoading}
                 whileHover={shouldReduceMotion ? undefined : { scale: 1.05, y: -2 }}
                 whileTap={shouldReduceMotion ? undefined : { scale: 0.95 }}
-                className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-sm text-white/80 transition-colors hover:border-cyan-400/40 hover:bg-white/15 hover:text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
+                className="rounded-full border border-border bg-foreground/5 px-3.5 py-1.5 text-sm text-foreground/80 transition-colors hover:border-cyan-400/40 hover:bg-foreground/15 hover:text-cyan-700 dark:hover:text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 disabled:opacity-50"
               >
                 {reply}
               </motion.button>
@@ -329,12 +352,12 @@ export function ChatWindow({ initialKnowledge = null }: ChatWindowProps) {
           </div>
         ) : null}
         {retryMessage ? (
-          <div className="flex items-center justify-between rounded-2xl border border-yellow-400/30 bg-yellow-400/10 px-4 py-3 text-xs text-yellow-100">
+          <div className="flex items-center justify-between rounded-2xl border border-yellow-400/30 bg-yellow-400/10 px-4 py-3 text-xs text-yellow-800 dark:text-yellow-100">
             <span>Kendala jaringan. Coba kirim ulang?</span>
             <button
               type="button"
               onClick={handleRetry}
-              className="rounded-lg border border-yellow-200/30 px-3 py-1 font-semibold uppercase tracking-wide text-[10px] text-yellow-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              className="rounded-lg border border-yellow-200/30 px-3 py-1 font-semibold uppercase tracking-wide text-[10px] text-yellow-800 dark:text-yellow-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
             >
               Retry
             </button>
@@ -353,11 +376,11 @@ function KnowledgeSkeleton() {
       {[0, 1, 2].map((index) => (
         <div
           key={index}
-          className="animate-pulse motion-reduce:animate-none rounded-3xl border border-white/5 bg-white/[0.08] p-4"
+          className="animate-pulse motion-reduce:animate-none rounded-3xl border border-border bg-foreground/[0.08] p-4"
         >
-          <div className="h-3 w-1/4 rounded-full bg-white/10" />
-          <div className="mt-3 h-4 w-3/4 rounded-full bg-white/10" />
-          <div className="mt-2 h-4 w-2/3 rounded-full bg-white/5" />
+          <div className="h-3 w-1/4 rounded-full bg-foreground/10" />
+          <div className="mt-3 h-4 w-3/4 rounded-full bg-foreground/10" />
+          <div className="mt-2 h-4 w-2/3 rounded-full bg-foreground/5" />
         </div>
       ))}
     </div>
@@ -368,18 +391,18 @@ function TypingIndicator() {
   const shouldReduceMotion = useReducedMotion();
   return (
     <div className="flex justify-start">
-      <div className="rounded-3xl border border-cyan-400/20 bg-white/10 px-4 py-2.5 text-xs text-white/80 backdrop-blur-md">
+      <div className="rounded-3xl border border-cyan-400/20 bg-foreground/10 px-4 py-2.5 text-xs text-foreground/80 backdrop-blur-md">
         <div className="flex items-center gap-1.5">
           {[0, 1, 2].map((index) => (
             shouldReduceMotion ? (
               <span
                 key={index}
-                className="inline-block h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
+                className="inline-block h-2 w-2 rounded-full bg-cyan-500 dark:bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
               />
             ) : (
               <motion.span
                 key={index}
-                className="inline-block h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
+                className="inline-block h-2 w-2 rounded-full bg-cyan-500 dark:bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
                 animate={{
                   y: [0, -5, 0],
                   opacity: [0.4, 1, 0.4],

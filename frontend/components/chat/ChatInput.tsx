@@ -50,26 +50,42 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
   const [showCommands, setShowCommands] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const handleSubmit = useCallback(
-    async (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      const trimmed = message.trim();
-      if (!trimmed) {
-        return;
-      }
+  const submittingRef = useRef(false);
+  const justSentRef = useRef(false);
 
-      try {
-        setIsSubmitting(true);
-        await onSend(trimmed);
-        setMessage("");
-      } finally {
-        setIsSubmitting(false);
-      }
-    },
-    [message, onSend],
-  );
+  const sendMessage = useCallback(async () => {
+    const trimmed = message.trim();
+    if (!trimmed || disabled || submittingRef.current) {
+      return;
+    }
+
+    // Set synchronously: the isSubmitting state updates too late to stop a double Enter.
+    submittingRef.current = true;
+    justSentRef.current = true;
+    try {
+      setIsSubmitting(true);
+      await onSend(trimmed);
+      setMessage("");
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }, [message, onSend, disabled]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void sendMessage();
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+        return;
+      }
+      event.preventDefault();
+      void sendMessage();
+      return;
+    }
     if (event.key === "/" && message === "") {
       event.preventDefault();
       setShowCommands(true);
@@ -78,6 +94,16 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
       setShowCommands(false);
     }
   };
+
+  // The textarea is disabled while submitting, so focus once it is enabled again.
+  // justSentRef keeps this from firing on mount.
+  useEffect(() => {
+    if (isSubmitting || !justSentRef.current) {
+      return;
+    }
+    justSentRef.current = false;
+    textareaRef.current?.focus();
+  }, [isSubmitting]);
 
   useEffect(() => {
     if (!showCommands) {
@@ -97,9 +123,9 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
   return (
     <div className="relative">
       {showCommands ? (
-        <div className="absolute bottom-[72px] left-0 right-0 z-30 space-y-2 rounded-2xl border border-white/10 bg-[var(--surface)]/95 p-4 shadow-[0_20px_40px_rgba(8,12,24,0.45)] backdrop-blur-xl">
-          <p className="text-xs uppercase tracking-[0.32em] text-white/40">Command</p>
-          <ul className="space-y-2 text-sm text-white/80">
+        <div className="absolute bottom-[72px] left-0 right-0 z-30 space-y-2 rounded-2xl border border-border bg-popover p-4 shadow-[0_20px_40px_rgba(8,12,24,0.45)] backdrop-blur-xl">
+          <p className="text-xs uppercase tracking-[0.32em] text-muted-foreground">Command</p>
+          <ul className="space-y-2 text-sm text-foreground/80">
             {filteredCommands.map((command) => (
               <li key={command.id}>
                 <button
@@ -108,10 +134,10 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
                     event.preventDefault();
                     applyCommand(command);
                   }}
-                  className="flex w-full flex-col gap-1 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:border-white/20 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                  className="flex w-full flex-col gap-1 rounded-xl border border-border bg-foreground/5 px-4 py-3 text-left transition hover:border-foreground/20 hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                 >
                   <span className="text-sm font-semibold">/{command.label.toLowerCase()}</span>
-                  <span className="text-xs text-white/60">{command.description}</span>
+                  <span className="text-xs text-muted-foreground">{command.description}</span>
                 </button>
               </li>
             ))}
@@ -120,7 +146,7 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
       ) : null}
       <form
         onSubmit={handleSubmit}
-        className="sticky bottom-0 flex w-full items-end gap-3 rounded-3xl border border-white/10 bg-white/10 p-3 shadow-[0_12px_40px_rgba(8,12,24,0.35)] backdrop-blur-xl"
+        className="sticky bottom-0 flex w-full items-end gap-3 rounded-3xl border border-border bg-foreground/10 p-3 shadow-[0_12px_40px_rgba(8,12,24,0.35)] backdrop-blur-xl"
       >
         <textarea
           ref={textareaRef}
@@ -132,7 +158,7 @@ export function ChatInput({ onSend, placeholder, disabled }: ChatInputProps) {
             "Tanyakan layanan, harga, atau proses kerja tany.ai (ketik / untuk command)"
           }
           rows={1}
-          className="max-h-40 flex-1 resize-none bg-transparent text-sm leading-relaxed text-white outline-none placeholder:text-white/40"
+          className="max-h-40 flex-1 resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
           disabled={disabled || isSubmitting}
         />
         <button

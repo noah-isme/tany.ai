@@ -146,32 +146,38 @@ export async function askAssistantStream(
     
     const decoder = new TextDecoder();
     let buffer = "";
-    
+
+    const processLine = (line: string) => {
+      if (!line.startsWith("data: ")) return;
+      const json = line.slice(6);
+      if (!json) return;
+
+      try {
+        const chunk = JSON.parse(json);
+        if (chunk.done) {
+          callbacks.onComplete({ chatId: chunk.chatId, model: chunk.model });
+        } else if (chunk.text) {
+          callbacks.onDelta(chunk.text);
+        }
+      } catch {
+        // skip malformed JSON lines
+      }
+    };
+
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      
+
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
-      
-      for (const line of lines) {
-        if (!line.startsWith("data: ")) continue;
-        const json = line.slice(6);
-        if (!json) continue;
-        
-        try {
-          const chunk = JSON.parse(json);
-          if (chunk.done) {
-            callbacks.onComplete({ chatId: chunk.chatId, model: chunk.model });
-          } else if (chunk.text) {
-            callbacks.onDelta(chunk.text);
-          }
-        } catch {
-          // skip malformed JSON lines
-        }
-      }
+
+      for (const line of lines) processLine(line);
     }
+
+    // Flush the decoder and process a final event that has no trailing newline.
+    buffer += decoder.decode();
+    if (buffer) processLine(buffer);
   } catch (err) {
     if (signal?.aborted) return;
     callbacks.onError(err instanceof Error ? err : new Error(String(err)));

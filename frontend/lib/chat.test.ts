@@ -4,6 +4,7 @@ import { apiFetch } from "./api-client";
 import { resolveApiUrl } from "./env";
 import {
   askAssistant,
+  askAssistantStream,
   createAssistantReplyFromText,
   createUserMessage,
   type ChatApiResponse,
@@ -83,5 +84,69 @@ describe("chat helpers", () => {
     expect(result.chatId).toBe("123");
     expect(result.message.role).toBe("assistant");
     expect(result.message.content).toBe("Halo kembali");
+  });
+});
+
+describe("askAssistantStream", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function streamOf(reads: string[]): Response {
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const r of reads) controller.enqueue(encoder.encode(r));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  }
+
+  async function run(reads: string[]) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(streamOf(reads)));
+    const deltas: string[] = [];
+    const onComplete = vi.fn();
+    const onError = vi.fn();
+    await askAssistantStream("Halo", null, {
+      onDelta: (t) => deltas.push(t),
+      onComplete,
+      onError,
+    });
+    return { deltas, onComplete, onError };
+  }
+
+  const done = { done: true, chatId: "c1", model: "m1" };
+  const ev = (o: object) => `data: ${JSON.stringify(o)}`;
+
+  it("handles multiple events in one read", async () => {
+    const { deltas, onComplete, onError } = await run([
+      `${ev({ text: "a" })}\n\n${ev({ text: "b" })}\n\n${ev(done)}\n\n`,
+    ]);
+    expect(deltas).toEqual(["a", "b"]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ chatId: "c1", model: "m1" });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("handles an event split across two reads", async () => {
+    const full = ev({ text: "halo dunia" });
+    const { deltas, onComplete } = await run([
+      `${ev({ text: "x" })}\n\n${full.slice(0, 12)}`,
+      `${full.slice(12)}\n\n${ev(done)}\n\n`,
+    ]);
+    expect(deltas).toEqual(["x", "halo dunia"]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ chatId: "c1", model: "m1" });
+  });
+
+  it("flushes a final event without a trailing newline", async () => {
+    const { deltas, onComplete } = await run([
+      `${ev({ text: "a" })}\n\n${ev({ text: "b" })}\n\n`,
+      ev(done),
+    ]);
+    expect(deltas).toEqual(["a", "b"]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({ chatId: "c1", model: "m1" });
   });
 });
