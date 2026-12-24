@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -10,6 +10,7 @@ type ThemeContextValue = {
   resolvedTheme: "light" | "dark";
   setTheme: (theme: ThemeMode) => void;
   toggleTheme: () => void;
+  mounted: boolean;
 };
 
 const AdminThemeContext = createContext<ThemeContextValue | undefined>(undefined);
@@ -19,6 +20,11 @@ type ProviderProps = {
 };
 
 export function AdminThemeProvider({ children }: ProviderProps) {
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const { theme = "system", resolvedTheme = "light", setTheme } = useTheme();
 
   const value = useMemo<ThemeContextValue>(() => {
@@ -28,9 +34,10 @@ export function AdminThemeProvider({ children }: ProviderProps) {
       theme: currentTheme,
       resolvedTheme: activeTheme,
       setTheme: (next) => setTheme(next),
+      mounted,
       toggleTheme: () => setTheme(activeTheme === "dark" ? "light" : "dark"),
     };
-  }, [resolvedTheme, setTheme, theme]);
+  }, [mounted, resolvedTheme, setTheme, theme]);
 
   useEffect(() => {
     const selected = value.theme;

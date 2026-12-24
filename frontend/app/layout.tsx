@@ -33,14 +33,14 @@ export default async function RootLayout({
   const storedTheme = await getStoredTheme();
 
   return (
-    <html lang="id">
+    <html lang="id" suppressHydrationWarning>
       <head>
         {nonce && <meta name="x-nonce" content={nonce} />}
       </head>
       <body
         className={`${display.variable} ${body.variable} min-h-screen bg-background font-sans text-foreground antialiased transition-colors duration-300`}
       >
-        <ThemeProvider defaultTheme={storedTheme ?? "system"}>
+        <ThemeProvider nonce={nonce || undefined} defaultTheme={storedTheme ?? "system"}>
           <GlobalErrorBoundary>{children}</GlobalErrorBoundary>
         </ThemeProvider>
       </body>

@@ -22,7 +22,7 @@ Panel admin dapat diakses melalui `/login` dan terlindungi oleh middleware JWT +
 - **Integrasi eksternal** – Sinkronisasi konten dan toggle visibility; pekerjaan panjang dipantau melalui job status.
 - **Analytics** – Filter tanggal, provider, source, session, dan user teridentifikasi.
 - **Personalisasi** – Bobot embedding, reindex background, dan reset indeks.
-- **Settings** – Preferensi tema dan penyimpanan placeholder API keys (di-hash, tidak diekspose ke klien).
+- **Settings** – Preferensi tema (terang, gelap, ikuti sistem).
 
 ### ✅ Checklist Acceptance Criteria
 

@@ -29,11 +29,6 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   let token = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value ?? "";
-  
-  // Debug logging
-  if (process.env.NODE_ENV === "development") {
-    console.log(`[Middleware] Path: ${pathname}, Has token: ${!!token}`);
-  }
 
   let response: NextResponse;
   let refreshedCookies: string[] = [];

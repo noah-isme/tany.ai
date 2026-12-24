@@ -79,15 +79,8 @@ export const projectSchema = z.object({
   is_featured: z.boolean().optional().default(false),
 });
 
-export const apiKeySchema = z.object({
-  openai: optionalString(z.string()),
-  anthropic: optionalString(z.string()),
-  pinecone: optionalString(z.string()),
-});
-
 export type LoginFormValues = z.infer<typeof loginSchema>;
 export type ProfileFormValues = z.infer<typeof profileSchema>;
 export type SkillFormValues = z.infer<typeof skillSchema>;
 export type ServiceFormValues = z.infer<typeof serviceSchema>;
 export type ProjectFormValues = z.infer<typeof projectSchema>;
-export type ApiKeyFormValues = z.infer<typeof apiKeySchema>;

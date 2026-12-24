@@ -112,7 +112,7 @@ Server-rendered page that preloads the knowledge base. Components cascade with s
 | Integrations (`/admin/integrations`) | `ExternalIntegrationView` | Sync trigger button, item visibility toggles, status indicators |
 | Personalization (`/admin/personalization`) | `PersonalizationPanel` | Weight slider (0–1), embedding stats, reindex/reset actions |
 | Analytics (`/admin/analytics`) | `AnalyticsDashboard` | Recharts (Line, Pie, Bar), time range filters, 5-min auto-refresh |
-| Settings (`/admin/settings`) | `ApiKeysForm` + `SettingsTheme` | API key management (hashed display), theme preference |
+| Settings (`/admin/settings`) | `SettingsTheme` | Theme preference (radio selector: light, dark, system) |
 
 ---
 
