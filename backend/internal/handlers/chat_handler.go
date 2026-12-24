@@ -36,6 +36,9 @@ type analyticsRecorder interface {
 }
 
 // ChatHandler exposes HTTP handlers for chat and knowledge base endpoints.
+// chatMaxOutputTokens caps the model output for every chat generation call.
+const chatMaxOutputTokens = 2048
+
 type ChatHandler struct {
 	knowledge    KnowledgeService
 	history      repos.ChatHistoryRepository
@@ -164,8 +167,8 @@ func (h *ChatHandler) HandleChat(c *gin.Context) {
 	if h.provider != nil {
 		resp, err := h.provider.Generate(c.Request.Context(), ai.Request{
 			Prompt:      promptText,
-			MaxTokens:   2048, // Increased token limit for longer responses
-			Temperature: 0.7,  // Matched with Gemini provider
+			MaxTokens:   chatMaxOutputTokens,
+			Temperature: 0.7, // Matched with Gemini provider
 		})
 		if err != nil {
 			providerErr = err
@@ -379,7 +382,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 	if ok {
 		ch, err := streamProvider.StreamGenerate(c.Request.Context(), ai.Request{
 			Prompt:      promptText,
-			MaxTokens:   2048,
+			MaxTokens:   chatMaxOutputTokens,
 			Temperature: 0.7,
 		})
 
@@ -405,8 +408,17 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 						sendChunk(chunk.Text, false)
 					}
 
+					if chunk.Err != nil {
+						providerErr = chunk.Err
+						streamDone = true
+						break
+					}
+
 					if chunk.Done {
 						streamDone = true
+						if chunk.FinishReason != "" && chunk.FinishReason != "STOP" {
+							slog.Warn("chat_stream_finish_reason", "finish_reason", chunk.FinishReason, "chat_id", chatID.String())
+						}
 					}
 				}
 			}
@@ -414,7 +426,7 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 	} else if h.provider != nil {
 		resp, err := h.provider.Generate(c.Request.Context(), ai.Request{
 			Prompt:      promptText,
-			MaxTokens:   2048,
+			MaxTokens:   chatMaxOutputTokens,
 			Temperature: 0.7,
 		})
 		if err != nil {
@@ -433,8 +445,14 @@ func (h *ChatHandler) HandleChatStream(c *gin.Context) {
 	}
 
 	if providerErr != nil {
-		answer = "Maaf, terjadi kendala saat memproses pesan. Silakan coba lagi."
-		sendChunk(answer, false)
+		apology := "Maaf, terjadi kendala saat memproses pesan. Silakan coba lagi."
+		if answerBuilder.Len() > 0 {
+			// Partial text was already streamed; show the apology as its own paragraph.
+			sendChunk("\n\n"+apology, false)
+		} else {
+			sendChunk(apology, false)
+		}
+		answer = apology
 		slog.Warn("chat_stream_failed", "error", providerErr, "chat_id", chatID.String())
 	}
 

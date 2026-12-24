@@ -68,3 +68,37 @@ func TestGeminiGenerateRequiresAPIKey(t *testing.T) {
 		t.Fatalf("expected missing key error")
 	}
 }
+
+func TestGeminiGenerateJoinsNonThoughtParts(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := map[string]any{
+			"candidates": []any{
+				map[string]any{
+					"content": map[string]any{
+						"parts": []any{
+							map[string]any{"text": "internal reasoning", "thought": true},
+							map[string]any{"text": "Hello, "},
+							map[string]any{"text": "world!"},
+						},
+					},
+					"finishReason": "STOP",
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(response)
+	})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	gemini := NewGemini("secret", "")
+	gemini.Endpoint = server.URL
+	gemini.Client = server.Client()
+
+	resp, err := gemini.Generate(context.Background(), Request{Prompt: "Hi"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Text != "Hello, world!" {
+		t.Fatalf("expected joined non-thought text, got %q", resp.Text)
+	}
+}

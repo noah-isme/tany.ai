@@ -20,7 +20,31 @@ import (
 const (
 	defaultGeminiEndpoint = "https://generativelanguage.googleapis.com"
 	defaultGeminiModel    = "gemini-2.5-pro"
+
+	// maxStreamLineBytes caps a single SSE line from the stream endpoint.
+	maxStreamLineBytes = 4 << 20
 )
+
+// ErrStreamIncomplete is reported when a stream ends without a finish reason.
+var ErrStreamIncomplete = errors.New("gemini stream ended without a finish reason")
+
+// geminiPart is a content part returned by Gemini.
+type geminiPart struct {
+	Text    string `json:"text"`
+	Thought bool   `json:"thought"`
+}
+
+// joinTextParts concatenates the text of every part that is not a thought.
+func joinTextParts(parts []geminiPart) string {
+	var b strings.Builder
+	for _, p := range parts {
+		if p.Thought {
+			continue
+		}
+		b.WriteString(p.Text)
+	}
+	return b.String()
+}
 
 // Gemini implements the Provider interface using Google Gemini's REST API.
 type Gemini struct {
@@ -147,9 +171,7 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 		} `json:"error"`
 		Candidates []struct {
 			Content struct {
-				Parts []struct {
-					Text string `json:"text"`
-				} `json:"parts"`
+				Parts []geminiPart `json:"parts"`
 			} `json:"content"`
 			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
@@ -174,7 +196,7 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 		return Response{}, errors.New("empty response from gemini")
 	}
 
-	text := strings.TrimSpace(decoded.Candidates[0].Content.Parts[0].Text)
+	text := strings.TrimSpace(joinTextParts(decoded.Candidates[0].Content.Parts))
 	if text == "" {
 		return Response{}, errors.New("empty response from gemini")
 	}
@@ -183,6 +205,7 @@ func (g *Gemini) Generate(ctx context.Context, r Request) (Response, error) {
 		"model", g.Model,
 		"request_id", requestID,
 		"latency_ms", time.Since(started).Milliseconds(),
+		"finish_reason", finishReasonOrNone(decoded.Candidates[0].FinishReason),
 		"prompt_tokens", decoded.UsageMetadata.PromptTokenCount,
 		"candidate_tokens", decoded.UsageMetadata.CandidatesTokenCount,
 		"thoughts_tokens", decoded.UsageMetadata.ThoughtsTokenCount,
@@ -266,7 +289,7 @@ func (g *Gemini) StreamGenerate(ctx context.Context, r Request) (<-chan StreamCh
 	if client == nil {
 		client = http.DefaultClient
 	}
-	
+
 	streamClient := *client
 	streamClient.Timeout = 60 * time.Second
 
@@ -289,88 +312,163 @@ func (g *Gemini) StreamGenerate(ctx context.Context, r Request) (<-chan StreamCh
 	}
 
 	ch := make(chan StreamChunk)
-	
-	go func() {
-		defer resp.Body.Close()
-		defer close(ch)
-		
-		scanner := bufio.NewScanner(resp.Body)
-		
-		for scanner.Scan() {
-			line := scanner.Text()
-			if !strings.HasPrefix(line, "data: ") {
-				continue
+
+	go g.readStream(ctx, resp.Body, ch, requestID, started)
+
+	return ch, nil
+}
+
+// streamEvent is one decoded SSE event from streamGenerateContent.
+type streamEvent struct {
+	Candidates []struct {
+		Content struct {
+			Parts []geminiPart `json:"parts"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	UsageMetadata *struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+		ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
+	} `json:"usageMetadata"`
+	PromptFeedback *struct {
+		BlockReason string `json:"blockReason"`
+	} `json:"promptFeedback"`
+}
+
+// readStream reads the SSE body to EOF, forwards text chunks and finishes
+// with exactly one terminal chunk (Done or Err), unless ctx is cancelled.
+func (g *Gemini) readStream(ctx context.Context, body io.ReadCloser, ch chan<- StreamChunk, requestID string, started time.Time) {
+	defer body.Close()
+	defer close(ch)
+
+	var (
+		finishReason string
+		usage        *Usage
+		thoughts     int
+		malformed    int
+	)
+
+	logCompleted := func(err error) {
+		var promptTokens, candidateTokens, totalTokens int
+		if usage != nil {
+			promptTokens = usage.PromptTokens
+			candidateTokens = usage.CompletionTokens
+			totalTokens = usage.TotalTokens
+		}
+		attrs := []any{
+			"model", g.Model,
+			"request_id", requestID,
+			"latency_ms", time.Since(started).Milliseconds(),
+			"finish_reason", finishReasonOrNone(finishReason),
+			"prompt_tokens", promptTokens,
+			"candidate_tokens", candidateTokens,
+			"thoughts_tokens", thoughts,
+			"total_tokens", totalTokens,
+			"malformed_events", malformed,
+		}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+			slog.Warn("gemini_stream_completed", attrs...)
+			return
+		}
+		slog.Info("gemini_stream_completed", attrs...)
+	}
+
+	send := func(chunk StreamChunk) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case ch <- chunk:
+			return true
+		}
+	}
+
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64<<10), maxStreamLineBytes)
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+
+		var event streamEvent
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			malformed++
+			continue
+		}
+
+		if event.UsageMetadata != nil {
+			usage = &Usage{
+				PromptTokens:     event.UsageMetadata.PromptTokenCount,
+				CompletionTokens: event.UsageMetadata.CandidatesTokenCount,
+				TotalTokens:      event.UsageMetadata.TotalTokenCount,
 			}
-			
-			data := strings.TrimPrefix(line, "data: ")
-			if data == "" || data == "[DONE]" {
-				continue
-			}
-			
-			var decoded struct {
-				Candidates []struct {
-					Content struct {
-						Parts []struct {
-							Text string `json:"text"`
-						} `json:"parts"`
-					} `json:"content"`
-					FinishReason string `json:"finishReason"`
-				} `json:"candidates"`
-				UsageMetadata *struct {
-					PromptTokenCount     int `json:"promptTokenCount"`
-					CandidatesTokenCount int `json:"candidatesTokenCount"`
-					TotalTokenCount      int `json:"totalTokenCount"`
-				} `json:"usageMetadata"`
-			}
-			
-			if err := json.Unmarshal([]byte(data), &decoded); err != nil {
-				continue
-			}
-			
-			if len(decoded.Candidates) == 0 {
-				continue
-			}
-			
-			candidate := decoded.Candidates[0]
-			text := ""
-			if len(candidate.Content.Parts) > 0 {
-				text = candidate.Content.Parts[0].Text
-			}
-			
-			done := candidate.FinishReason != "" || decoded.UsageMetadata != nil
-			
-			chunk := StreamChunk{
-				Text: text,
-				Done: done,
-			}
-			
-			if done && decoded.UsageMetadata != nil {
-				chunk.Usage = &Usage{
-					PromptTokens:     decoded.UsageMetadata.PromptTokenCount,
-					CompletionTokens: decoded.UsageMetadata.CandidatesTokenCount,
-					TotalTokens:      decoded.UsageMetadata.TotalTokenCount,
-				}
-				slog.Info("gemini_stream_completed",
+			thoughts = event.UsageMetadata.ThoughtsTokenCount
+		}
+
+		if len(event.Candidates) == 0 {
+			if event.PromptFeedback != nil && event.PromptFeedback.BlockReason != "" {
+				slog.Warn("gemini_stream_prompt_blocked",
 					"model", g.Model,
 					"request_id", requestID,
-					"latency_ms", time.Since(started).Milliseconds(),
-					"prompt_tokens", chunk.Usage.PromptTokens,
-					"candidate_tokens", chunk.Usage.CompletionTokens,
-					"total_tokens", chunk.Usage.TotalTokens,
+					"block_reason", event.PromptFeedback.BlockReason,
 				)
 			}
-			
-			select {
-			case <-ctx.Done():
-				return
-			case ch <- chunk:
-			}
-			
-			if done {
+			continue
+		}
+
+		candidate := event.Candidates[0]
+		if candidate.FinishReason != "" {
+			finishReason = candidate.FinishReason
+		}
+
+		if text := joinTextParts(candidate.Content.Parts); text != "" {
+			if !send(StreamChunk{Text: text}) {
+				logCompleted(ctx.Err())
 				return
 			}
 		}
-	}()
+	}
 
-	return ch, nil
+	scanErr := scanner.Err()
+
+	// A cancelled request gets no terminal chunk, so no send races ctx.Done().
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		logCompleted(ctxErr)
+		return
+	}
+
+	if finishReason != "" {
+		if scanErr != nil {
+			slog.Warn("gemini_stream_read_error_after_finish",
+				"model", g.Model,
+				"request_id", requestID,
+				"error", scanErr,
+			)
+		}
+		logCompleted(nil)
+		send(StreamChunk{Done: true, FinishReason: finishReason, Usage: usage})
+		return
+	}
+
+	streamErr := ErrStreamIncomplete
+	if scanErr != nil {
+		streamErr = fmt.Errorf("reading gemini stream: %w", scanErr)
+	}
+	logCompleted(streamErr)
+	send(StreamChunk{Err: streamErr, Usage: usage})
+}
+
+func finishReasonOrNone(reason string) string {
+	if reason == "" {
+		return "none"
+	}
+	return reason
 }
